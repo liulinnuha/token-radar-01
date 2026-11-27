@@ -1,49 +1,31 @@
-// Token Radar model, fitted from the sealed snapshot itself (radar-3-loglog).
+// Token Radar model, fitted from the sealed snapshot itself (radar-2-fitted).
 //
-// v2 replaces v1's flat per-category median multiples with a per-category
-// log-log regression: log(mcap) = a + b * log(TVL), fitted by OLS over the
-// snapshot's tokened protocols (log-ratio winsorised at the 2nd and 98th
-// percentiles, the same winsorisation v1 used). Categories with fewer than
-// 5 tokened observations fall back to the global regression. No protocol
-// name is ever special-cased: the same function scores every row.
+// The starter's flat 0.25x multiple is replaced by a multiple fitted from
+// the snapshot's own tokened protocols: for each category, the median
+// market-cap / TVL ratio across that category's tokened protocols
+// (winsorised at the 2nd and 98th percentiles, clamped to [0.03, 1.00]).
+// Categories with fewer than 5 tokened observations fall back to the
+// global median. No protocol name is ever special-cased: the same function
+// scores every row.
 //
-// Two guards keep the regression honest:
-//   - Slope clamped to [0, 1] with the intercept refit at the clamped
-//     slope. The unconstrained Dexs slope (1.73, n=11) and Lending slope
-//     (1.47, n=15) would imply token values of 6-36x TVL for large
-//     protocols — an artifact of a handful of noisy points, not a
-//     valuation. A slope of 1 is a constant multiple (the geometric mean
-//     of the category's ratios); a slope below 1 means the multiple
-//     declines with size, which is what the snapshot shows everywhere
-//     else (global slope 0.55 over n=128).
-//   - Effective multiple clamped to [0.03, 1.00], as in v1, so no implied
-//     value ever exceeds the protocol's TVL.
+// Fitted values (see the build notes for the full table and method):
+//   Dexs 0.3424 (n=11) | RWA 0.2748 (n=9) | Yield 0.1802 (n=10)
+//   Lending 0.1324 (n=15) | Basis Trading 0.6544 (n=7)
+//   Global fallback 0.2049 (n=129 tokened protocols with a market cap)
+//   Bridge 0.5567 / Canonical Bridge 0.7464 / Liquid Staking 0.0406 / CEX 0.0748
+//   are fitted but never used for ranking: those categories are excluded from
+//   the board (see isRankable), because they are wrapped, staked or bridged
+//   products of tokens that already trade, not launches still to come.
 //
-// Chain factor: the snapshot was also asked whether protocols live on more
-// chains earn a premium. The slope of the regression residual on
-// log(chain count) is k = 0.0010 with R^2 = 0.000 over n=128 — no premium
-// at all. The factor is kept in the formula with its fitted slope (it
-// evaluates to 1.00-1.01 for every chain count) rather than an invented
-// number, so the model says what the data says: chains do not price.
-//
-//   implied = round( tvl_usd x multiple(category, tvl_usd)
-//                    x chain_factor(chains)
+//   implied = round( tvl_usd x multiple(category)
 //                    x (1 + clamp(change_7d, -60, 120) / 100 x 0.5)
 //                    x (0.6 + min(age_days, 1095) / 1095 x 0.4) )
-//   multiple(category, tvl) = clamp(exp(a + (b - 1) * ln(tvl)), 0.03, 1.00)
-//   chain_factor = min(1.01, exp(0.0010 * ln(max(1, chain_count))))
 //   age_days unknown (no listed_at) uses 365 days.
 //
-// Fitted values (full table and method are in the build notes):
-//   Lending a=-1.7464 b=1.0000 (raw 1.4654 clamped) n=15
-//   Dexs a=-0.9377 b=1.0000 (raw 1.7343 clamped) n=11
-//   Liquid Staking a=4.8629 b=0.5830 n=9 | Yield a=2.6279 b=0.7397 n=9
-//   CEX a=6.0471 b=0.6011 n=9 | RWA a=9.2043 b=0.4082 n=9
-//   Canonical Bridge a=6.4638 b=0.5950 n=8 | Basis Trading a=7.7797 b=0.5360 n=7
-//   Bridge a=3.0436 b=0.7428 n=6 | Global a=6.4481 b=0.5512 n=128
-//   (Yield is n=9 here, not v1's 10: three Yield protocols record a market
-//   cap of exactly 0 and one records -1, so no logarithm exists for them;
-//   a log fit can only use the 128 protocols with a positive market cap.)
+// The multiple is one number per category, the same at any size: a DEX's
+// token trades at about 0.34x its TVL while a lending protocol's trades at
+// about 0.13x, because that is what the market itself prices. The board is
+// therefore a value ranking, not a TVL table.
 
 /** The snapshot's protocol entry: exactly the ten fields the sealed input carries. */
 export interface SnapshotProtocol {
@@ -68,28 +50,18 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-/** One log-log regression: log(mcap) = a + b * log(TVL). */
-export interface Regression {
-  a: number;
-  b: number;
-  n: number;
-}
-
-/** Fitted regression constants: per-category log-log fits from the snapshot's tokened protocols. */
+/** Fitted category multiples: median mcap/TVL among the snapshot's tokened protocols. */
 export interface ModelConstants {
-  /** Per-category regression, used only where the category has >= 5 observations. */
-  category_regressions: Record<string, Regression>;
-  /** Global regression across all 128 tokened protocols with a positive market cap. */
-  global_regression: Regression;
-  /** Fitted slope of the regression residual on log(chain count); ~0 in this snapshot. */
-  chain_slope: number;
-  /** Cap on the chain factor. */
-  chain_cap: number;
-  /** Minimum tokened observations for a category regression to be used. */
+  /** Per-category fitted multiple, used only where the category has >= 5 observations. */
+  category_multiples: Record<string, number>;
+  /** Tokened observations behind each fitted multiple. */
+  category_observations: Record<string, number>;
+  /** Global median mcap/TVL across all 129 tokened protocols with a market cap. */
+  global_multiple: number;
+  /** Tokened observations behind the global median. */
+  global_observations: number;
+  /** Minimum tokened observations for a category multiple to be used. */
   min_category_observations: number;
-  /** Clamp on the effective multiple (predicted market cap / TVL). */
-  multiple_floor: number;
-  multiple_cap: number;
   growth_weight: number;
   growth_floor: number;
   growth_cap: number;
@@ -100,23 +72,31 @@ export interface ModelConstants {
 }
 
 export const MODEL: ModelConstants = {
-  category_regressions: {
-    Lending: { a: -1.7464, b: 1.0, n: 15 },
-    Dexs: { a: -0.9377, b: 1.0, n: 11 },
-    'Liquid Staking': { a: 4.8629, b: 0.583, n: 9 },
-    Yield: { a: 2.6279, b: 0.7397, n: 9 },
-    CEX: { a: 6.0471, b: 0.6011, n: 9 },
-    RWA: { a: 9.2043, b: 0.4082, n: 9 },
-    'Canonical Bridge': { a: 6.4638, b: 0.595, n: 8 },
-    'Basis Trading': { a: 7.7797, b: 0.536, n: 7 },
-    Bridge: { a: 3.0436, b: 0.7428, n: 6 },
+  category_multiples: {
+    'Basis Trading': 0.6544,
+    Dexs: 0.3424,
+    RWA: 0.2748,
+    Yield: 0.1802,
+    Lending: 0.1324,
+    Bridge: 0.5567,
+    'Canonical Bridge': 0.7464,
+    'Liquid Staking': 0.0406,
+    CEX: 0.0748,
   },
-  global_regression: { a: 6.4481, b: 0.5512, n: 128 },
-  chain_slope: 0.001,
-  chain_cap: 1.01,
+  category_observations: {
+    'Basis Trading': 7,
+    Dexs: 11,
+    RWA: 9,
+    Yield: 10,
+    Lending: 15,
+    Bridge: 6,
+    'Canonical Bridge': 8,
+    'Liquid Staking': 9,
+    CEX: 9,
+  },
+  global_multiple: 0.2049,
+  global_observations: 129,
   min_category_observations: 5,
-  multiple_floor: 0.03,
-  multiple_cap: 1.0,
   growth_weight: 0.5,
   growth_floor: -60,
   growth_cap: 120,
@@ -126,20 +106,20 @@ export const MODEL: ModelConstants = {
   unknown_age_days: 365,
 };
 
-/** Categories with enough tokened observations to trust their fitted regression. */
+/** Categories with enough tokened observations to trust their fitted multiple. */
 export const FITTED_CATEGORIES: Record<string, number> = {
-  Lending: 15,
-  Dexs: 11,
-  'Liquid Staking': 9,
-  Yield: 9,
-  CEX: 9,
-  RWA: 9,
-  'Canonical Bridge': 8,
   'Basis Trading': 7,
+  Dexs: 11,
+  RWA: 9,
+  Yield: 10,
+  Lending: 15,
   Bridge: 6,
+  'Canonical Bridge': 8,
+  'Liquid Staking': 9,
+  CEX: 9,
 };
 
-export const MODEL_VERSION = 'radar-3-loglog';
+export const MODEL_VERSION = 'radar-2-fitted';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -170,9 +150,6 @@ export interface BoardRow {
   model: {
     multiple: number;
     multiple_source: string;
-    regression_a: number;
-    regression_b: number;
-    chain_multiplier: number;
     growth_pct: number;
     growth_multiplier: number;
     maturity_multiplier: number;
@@ -196,9 +173,6 @@ export interface RadarRow {
   implied_value_usd: number;
   multiple: number;
   multiple_source: string;
-  regression_a: number;
-  regression_b: number;
-  chain_multiplier: number;
   growth_multiplier: number;
   maturity_multiplier: number;
 }
@@ -211,10 +185,8 @@ export interface CategoryStat {
   top_name: string;
   top_slug: string;
   top_implied_usd: number;
-  regression_a: number;
-  regression_b: number;
-  regression_n: number;
-  multiple_at_median_tvl: number;
+  multiple: number;
+  multiple_n: number;
 }
 
 /** A live-token protocol: it already trades, so the board shows the market's own value. */
@@ -269,27 +241,16 @@ export function ageDays(asOf: string, listedAt: string | null): number | null {
   return Math.max(0, Math.floor((a - b) / DAY_MS));
 }
 
-/** The regression for a protocol's category, and where it came from. */
-export function regressionFor(category: string | null, model: ModelConstants): { regression: Regression; source: string } {
+/** The fitted multiple for a protocol's category, and where it came from. */
+export function multipleFor(category: string | null, model: ModelConstants): { multiple: number; source: string } {
   if (category !== null) {
-    const fitted = model.category_regressions[category];
+    const fitted = model.category_multiples[category];
     const n = FITTED_CATEGORIES[category];
     if (fitted !== undefined && n !== undefined && n >= model.min_category_observations) {
-      return { regression: fitted, source: `log-log ${category} fit (n=${n})` };
+      return { multiple: fitted, source: `median ${category} fit (n=${n})` };
     }
   }
-  return { regression: model.global_regression, source: 'global log-log fit (n=128)' };
-}
-
-/** The effective multiple a regression gives at one TVL, clamped to [floor, cap]. */
-export function multipleAt(regression: Regression, tvlUsd: number, model: ModelConstants): number {
-  const raw = Math.exp(regression.a + (regression.b - 1) * Math.log(Math.max(1, tvlUsd)));
-  return Math.min(model.multiple_cap, Math.max(model.multiple_floor, raw));
-}
-
-/** The chain factor: the fitted residual slope on log(chain count), capped. */
-export function chainMultiplier(chains: string[], model: ModelConstants): number {
-  return Math.min(model.chain_cap, Math.exp(model.chain_slope * Math.log(Math.max(1, chains.length))));
+  return { multiple: model.global_multiple, source: `global median (n=${model.global_observations})` };
 }
 
 /** The multipliers and the implied value one protocol gets under `model`. */
@@ -297,19 +258,17 @@ export function impliedValue(
   protocol: SnapshotProtocol,
   asOf: string,
   model: ModelConstants,
-): { implied: number; multiple: number; source: string; regressionA: number; regressionB: number; chainMult: number; growthPct: number; growthMult: number; maturityMult: number; age: number | null } {
+): { implied: number; multiple: number; source: string; growthPct: number; growthMult: number; maturityMult: number; age: number | null } {
   const age = ageDays(asOf, protocol.listed_at);
-  const { regression, source } = regressionFor(protocol.category, model);
-  const multiple = multipleAt(regression, protocol.tvl_usd, model);
-  const chainMult = chainMultiplier(protocol.chains, model);
+  const { multiple, source } = multipleFor(protocol.category, model);
   const rawGrowth = finite(protocol.change_7d, 0);
   const growthPct = Math.min(model.growth_cap, Math.max(model.growth_floor, rawGrowth));
   const growthMult = 1 + (growthPct / 100) * model.growth_weight;
   const ageForModel = age ?? model.unknown_age_days;
   const maturityMult = model.maturity_floor + (Math.min(Math.max(ageForModel, 0), model.maturity_days) / model.maturity_days) * model.maturity_range;
   const base = protocol.tvl_usd * multiple;
-  const implied = Math.max(1, Math.round(base * chainMult * growthMult * maturityMult));
-  return { implied, multiple, source, regressionA: regression.a, regressionB: regression.b, chainMult, growthPct, growthMult, maturityMult, age };
+  const implied = Math.max(1, Math.round(base * growthMult * maturityMult));
+  return { implied, multiple, source, growthPct, growthMult, maturityMult, age };
 }
 
 /** DefiLlama's version-marker rule: a name ending in a release is a pool of another protocol. */
@@ -385,9 +344,6 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     model: {
       multiple: round4(s.multiple),
       multiple_source: s.source,
-      regression_a: s.regressionA,
-      regression_b: s.regressionB,
-      chain_multiplier: round4(s.chainMult),
       growth_pct: s.growthPct,
       growth_multiplier: round4(s.growthMult),
       maturity_multiplier: round4(s.maturityMult),
@@ -558,7 +514,9 @@ export function categoryStats(board: BoardRow[], model: ModelConstants = MODEL):
   }
   const stats: CategoryStat[] = [];
   for (const [category, rows] of groups) {
-    const { regression } = regressionFor(category, model);
+    const { multiple } = multipleFor(category, model);
+    const fittedN = FITTED_CATEGORIES[category];
+    const n = fittedN !== undefined && fittedN >= model.min_category_observations ? fittedN : model.global_observations;
     const tvls = rows.map((r) => r.tvl_usd).sort((a, b) => a - b);
     const medianTvl = tvls.length % 2 === 1
       ? tvls[(tvls.length - 1) / 2]!
@@ -571,10 +529,8 @@ export function categoryStats(board: BoardRow[], model: ModelConstants = MODEL):
       top_name: top.name,
       top_slug: top.slug,
       top_implied_usd: top.implied_value_usd,
-      regression_a: regression.a,
-      regression_b: regression.b,
-      regression_n: regression.n,
-      multiple_at_median_tvl: round4(multipleAt(regression, medianTvl, model)),
+      multiple: round4(multiple),
+      multiple_n: n,
     });
   }
   stats.sort((a, b) => b.top_implied_usd - a.top_implied_usd);
@@ -597,9 +553,6 @@ export function radarRow(row: BoardRow): RadarRow {
     implied_value_usd: row.implied_value_usd,
     multiple: row.model.multiple,
     multiple_source: row.model.multiple_source,
-    regression_a: row.model.regression_a,
-    regression_b: row.model.regression_b,
-    chain_multiplier: row.model.chain_multiplier,
     growth_multiplier: row.model.growth_multiplier,
     maturity_multiplier: row.model.maturity_multiplier,
   };

@@ -28,23 +28,18 @@
   function esc(s) { return String(s); }
 
   // The model in one function: the page recomputes a row from the snapshot
-  // figures and the row's own fitted regression, and checks the number
+  // figures and the row's own fitted multiple, and checks the number
   // board.json carries, so page code and board data are the same arithmetic.
-  // The multiple is recomputed from the row's own (a, b) at its TVL — not
-  // from the stored 4-decimal display value, which would lose precision —
-  // and the chain factor from the row's chain count, exactly as main.ts
-  // does. The fitted residual slope is 0.001 in this snapshot, so the
-  // chain factor is 1.00 for every protocol.
+  // The multiple is one fitted number per category, stored at full
+  // precision in the row — the same constant main.ts uses — so the
+  // recompute agrees with board.json to the dollar.
   function impliedOf(row) {
     var m = DATA.model;
-    var raw = Math.exp(row.regression_a + (row.regression_b - 1) * Math.log(Math.max(1, row.tvl_usd)));
-    var mult = Math.min(m.multiple_cap, Math.max(m.multiple_floor, raw));
-    var chain = Math.min(m.chain_cap, Math.exp(m.chain_slope * Math.log(Math.max(1, (row.chains || []).length))));
     var growth = Math.min(m.growth_cap, Math.max(m.growth_floor, row.change_7d === null ? 0 : row.change_7d));
     var gm = 1 + (growth / 100) * m.growth_weight;
     var age = row.age_days === null ? m.unknown_age_days : row.age_days;
     var mat = m.maturity_floor + (Math.min(Math.max(age, 0), m.maturity_days) / m.maturity_days) * m.maturity_range;
-    return Math.max(1, Math.round(row.tvl_usd * mult * chain * gm * mat));
+    return Math.max(1, Math.round(row.tvl_usd * row.multiple * gm * mat));
   }
 
   function el(tag, attrs) {
@@ -297,10 +292,7 @@
         el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Status' }), el('th', { scope: 'col', text: 'Protocol' }), el('th', { scope: 'col', text: 'TVL' }), el('th', { scope: 'col', text: '7d' }), el('th', { scope: 'col', text: 'Market cap' }), el('th', { scope: 'col', text: 'Token' }))),
         tbody)));
   }
-  function multipleAt100m(a, b) {
-    var m = DATA.model;
-    return Math.min(m.multiple_cap, Math.max(m.multiple_floor, Math.exp(a + (b - 1) * Math.log(1e8)))).toFixed(4);
-  }
+
   function categoryPanel() {
     var stats = DATA.category_stats || [];
     if (!stats.length) return null;
@@ -310,44 +302,41 @@
         el('td', { class: 'num', text: String(s.protocols) }),
         el('td', { class: 'num', text: usd(s.median_tvl_usd) }),
         el('td', null, el('b', { text: s.top_name }), el('span', { class: 'sub', text: ' ' + usd(s.top_implied_usd) })),
-        el('td', { class: 'num', text: String(s.multiple_at_median_tvl) }),
-        el('td', { class: 'num', text: 'a=' + s.regression_a + ' b=' + s.regression_b + ' (n=' + s.regression_n + ')' }));
+        el('td', { class: 'num', text: String(s.multiple) }),
+        el('td', { class: 'num', text: 'n=' + s.multiple_n }));
     });
     return el('section', { class: 'panel model' },
       el('h2', { text: 'Categories at a glance' }),
-      el('p', { text: 'Every category on the board, its size, its median TVL, its top protocol, and the regression multiple at that median TVL. Big protocols price at a lower multiple of TVL than small ones — that is what the log-log fit says, and it is why the board is a value ranking, not a TVL table.' }),
+      el('p', { text: 'Every category on the board, its size, its median TVL, its top protocol, and the fitted multiple the model uses for that category. A DEX\u2019s token trades at about 0.34x its TVL while a lending protocol\u2019s trades at about 0.13x — that is what the market itself prices, and it is why the board is a value ranking, not a TVL table.' }),
       el('div', { class: 'table-wrap' }, el('table', { class: 'mult-table' },
-        el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Category' }), el('th', { scope: 'col', text: 'Protocols' }), el('th', { scope: 'col', text: 'Median TVL' }), el('th', { scope: 'col', text: 'Top protocol' }), el('th', { scope: 'col', text: 'Multiple at median TVL' }), el('th', { scope: 'col', text: 'Regression' }))),
+        el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Category' }), el('th', { scope: 'col', text: 'Protocols' }), el('th', { scope: 'col', text: 'Median TVL' }), el('th', { scope: 'col', text: 'Top protocol' }), el('th', { scope: 'col', text: 'Fitted multiple' }), el('th', { scope: 'col', text: 'Sample' }))),
         el('tbody', null, rows))));
   }
   function modelPanel() {
     var m = DATA.model;
     var excluded = ['Bridge', 'Canonical Bridge', 'Liquid Staking', 'CEX'];
-    var multRows = Object.keys(m.category_regressions).sort(function (a, b) { return m.category_regressions[b].a - m.category_regressions[a].a; }).map(function (cat) {
-      var r = m.category_regressions[cat];
-      var used = r.n >= m.min_category_observations && excluded.indexOf(cat) < 0;
+    var multRows = Object.keys(m.category_multiples).sort(function (a, b) { return m.category_multiples[b] - m.category_multiples[a]; }).map(function (cat) {
+      var mult = m.category_multiples[cat];
+      var n = m.category_observations[cat];
+      var used = n >= m.min_category_observations && excluded.indexOf(cat) < 0;
       return el('tr', null,
         el('td', { text: cat }),
-        el('td', { class: 'num', text: String(r.a) }),
-        el('td', { class: 'num', text: String(r.b) }),
-        el('td', { class: 'num', text: 'n=' + r.n }),
-        el('td', { class: 'num', text: multipleAt100m(r.a, r.b) }),
-        el('td', { text: used ? 'used for ranking' : (excluded.indexOf(cat) >= 0 ? 'fitted, category excluded from board' : 'fallback: global fit') }));
+        el('td', { class: 'num', text: String(mult) }),
+        el('td', { class: 'num', text: 'n=' + n }),
+        el('td', { text: used ? 'used for ranking' : (excluded.indexOf(cat) >= 0 ? 'fitted, category excluded from board' : 'fallback: global median') }));
     });
     multRows.push(el('tr', null,
       el('td', { text: 'Global fallback' }),
-      el('td', { class: 'num', text: String(m.global_regression.a) }),
-      el('td', { class: 'num', text: String(m.global_regression.b) }),
-      el('td', { class: 'num', text: 'n=' + m.global_regression.n }),
-      el('td', { class: 'num', text: multipleAt100m(m.global_regression.a, m.global_regression.b) }),
+      el('td', { class: 'num', text: String(m.global_multiple) }),
+      el('td', { class: 'num', text: 'n=' + m.global_observations }),
       el('td', { text: 'used where a category has fewer than 5 tokened protocols' })));
     return el('section', { class: 'panel model' },
       el('h2', { text: 'How implied value is computed' }),
-      el('p', { text: 'One function scores every row, from the snapshot\u2019s own figures. The multiple is not a flat guess: each category gets its own log-log regression, log(market cap) = a + b x log(TVL), fitted by least squares over that category\u2019s tokened protocols (log-ratios winsorised at the 2nd and 98th percentiles). A slope above 1 would mean a token worth many times its TVL, so slopes are capped at 1 with the intercept refit — that is what happened for Dexs and Lending. Categories with fewer than 5 tokened observations use the global regression, fitted over all 128 tokened protocols with a positive market cap.' }),
-      el('div', { class: 'formula', text: 'implied = round( tvl_usd x multiple(category, tvl) x chain_factor x (1 + clamp(change_7d, ' + m.growth_floor + ', ' + m.growth_cap + ') / 100 x ' + m.growth_weight + ') x (' + m.maturity_floor + ' + min(age_days, ' + m.maturity_days + ') / ' + m.maturity_days + ' x ' + m.maturity_range + ') )' }),
-      el('p', { text: 'multiple(category, tvl) = clamp(exp(a + (b - 1) x ln(tvl)), 0.03, 1.00), so the multiple falls as a protocol grows. The chain factor is the fitted slope of the regression residual on log(chain count): 0.001 in this snapshot, so it is 1.00 for every protocol — the snapshot shows no premium for living on more chains, and none is claimed.' }),
+      el('p', { text: 'One function scores every row, from the snapshot\u2019s own figures. The multiple is not a flat guess: each category gets its own multiple, the median market-cap / TVL ratio across that category\u2019s tokened protocols (ratios winsorised at the 2nd and 98th percentiles, clamped to 0.03–1.00). The median is used, not the mean — the mean is 5.00x, driven by a handful of extreme ratios, one prediction-market protocol at 400x. Categories with fewer than 5 tokened observations use the global median, fitted over all 129 tokened protocols with a market cap.' }),
+      el('div', { class: 'formula', text: 'implied = round( tvl_usd x multiple(category) x (1 + clamp(change_7d, ' + m.growth_floor + ', ' + m.growth_cap + ') / 100 x ' + m.growth_weight + ') x (' + m.maturity_floor + ' + min(age_days, ' + m.maturity_days + ') / ' + m.maturity_days + ' x ' + m.maturity_range + ') )' }),
+      el('p', { text: 'The multiple is one number per category, the same at any size: a basis-trading token trades at about 0.65x TVL, a DEX at about 0.34x, a lending protocol at about 0.13x. A Risk Curator at $2.75B TVL outranks a DEX of the same size, and a basis-trading protocol at $215M TVL outranks larger protocols in cheaper categories — the ranking is a value ranking, not a TVL table.' }),
       el('div', { class: 'table-wrap' }, el('table', { class: 'mult-table' },
-        el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Category' }), el('th', { scope: 'col', text: 'a' }), el('th', { scope: 'col', text: 'b' }), el('th', { scope: 'col', text: 'Sample' }), el('th', { scope: 'col', text: 'Multiple at $100M TVL' }), el('th', { scope: 'col', text: 'Use' }))),
+        el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Category' }), el('th', { scope: 'col', text: 'Fitted multiple' }), el('th', { scope: 'col', text: 'Sample' }), el('th', { scope: 'col', text: 'Use' }))),
         el('tbody', null, multRows))),
       el('p', { class: 'note', text: 'Age is the time since DefiLlama first listed the protocol — how long it has run with no token on record; an unlisted age uses ' + m.unknown_age_days + ' days. Wrapped, staked and bridged products are excluded from the board entirely, so a wrapped token can never top it. Live-token protocols are shown separately at their market caps.' })
     );
@@ -378,8 +367,6 @@
         el('div', null, el('span', { text: 'Seven-day growth' }), el('b', { text: pct(row.change_7d) })),
         el('div', null, el('span', { text: 'Age with no token' }), el('b', { text: ageFmt(row.age_days) })),
         el('div', null, el('span', { text: 'Category multiple' }), el('b', { text: String(row.multiple) })),
-        el('div', null, el('span', { text: 'Regression (a, b)' }), el('b', { text: row.regression_a + ', ' + row.regression_b })),
-        el('div', null, el('span', { text: 'Chain factor' }), el('b', { text: String(row.chain_multiplier) })),
         el('div', null, el('span', { text: 'Growth multiplier' }), el('b', { text: String(row.growth_multiplier) })),
         el('div', null, el('span', { text: 'Maturity multiplier' }), el('b', { text: String(row.maturity_multiplier) })),
         el('div', null, el('span', { text: 'Implied value' }), el('b', { text: usd(row.implied_value_usd) })),
