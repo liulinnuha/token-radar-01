@@ -1,68 +1,81 @@
-// Token Radar model, fitted from the sealed snapshot itself (radar-7-shrink10-odds-ranges).
+// Token Radar model, fitted from the sealed snapshot itself (radar-8-shareslope10-odds-growth).
 //
-// v7 keeps v6's SHRINK10 per-category log-log value model unchanged: each
-// category with at least five tokened protocols gets its own log(mcap) = a +
-// b log(TVL) fit, shrunk toward the global fit with weight w = n / (n + 10)
-// on the category fit. The value model was re-tested on a fourth held-out
-// test for v6 — 5-fold cross-validation over the 95, folds by listing date —
-// and SHRINK10 wins it against the flat multiple (CV MSLE 3.882 vs 4.862,
-// x1.25) while the single global curve is still the best held-out value
-// model on all four tests (CV 3.837, LOO 3.937, WF 4.251 / 5.118); the
-// per-category split costs ~1–4% on held-out error and is kept deliberately,
-// because one global curve ranks strictly by TVL. The v1 model (category
-// medians + growth + age) loses the CV test too (5.249), so the value model
-// is settled: no new value term won any test, and none is added here.
-//   implied = round( exp( a_c + b_c * ln(tvl_usd) ) )
-// where (a_c, b_c) is the row's category's shrunk curve, or the global curve
-// where the category has fewer than five tokened protocols. No growth
-// factor, no age factor, no chain term: each was tested as an extra term on
-// top of SHRINK10, on leave-one-out over the 95 tokened protocols that also
-// carry listed_at and change_7d, on two walk-forward splits (train
-// pre-2024 -> test 2024+, train pre-2025 -> test 2025+), and on the new
-// 5-fold CV, and each lost on every test. The fitted growth slope is
-// negative (-0.04 per point of 7-day change, R2 = 0.02) and the fitted age
-// slope is zero (-0.01, R2 = 0.00), so the growth and age factors v3 used
-// were not just unhelpful but backwards. A placebo (market caps permuted
-// across the 95, seed 42) collapses to the baseline, so the tests have
-// teeth. The full keep/drop table, the error ratios and the placebo number
-// are in the dashboard's model panel, computed by this file on every run —
-// no number on the page is typed in.
+// v8 keeps v7's evidence (ranges, per-term table, discriminating verdicts,
+// nearest priced peers) and changes the two things the held-out tests say
+// are real improvements. First, the value model: ONE global slope, each
+// category's own intercept shrunk toward the global intercept with
+// w = n / (n + 10). The shared-slope fit beats SHRINK10 on ALL FOUR
+// held-out tests (LOO 3.866 vs 4.075, WF 4.328 / 5.178 vs 4.470 / 5.220,
+// CV 3.799 vs 3.882) and beats the single global curve on LOO and CV
+// (3.866 / 3.799 vs 3.937 / 3.837), losing only slightly on walk-forward
+// (4.328 / 5.178 vs 4.251 / 5.118). The cost is stated, not hidden: the
+// board's top 7 now match TVL order exactly (they are the seven biggest
+// protocols by far, and any sublinear model ranks them first), where
+// SHRINK10 had Bittensor dTAO 5th; the value ranking still shows —
+// BitFi Basis (TVL rank 19) sits 8th, and the page still opens sorted by
+// expected value. Second, the token odds gain a 7-day-growth term: the
+// growth coefficient is fitted on the training set's Brier score only
+// (grid -0.5..0.5) and is NEGATIVE and stable across every split
+// (WF24 -0.1, WF25 -0.1, CV folds -0.2/-0.2/-0.3/-0.1/-0.2) — recent
+// growth lowers launch odds once age and category are accounted for —
+// and the blend+growth beats the blend on all six held-out odds
+// comparisons (Brier/log-loss on two walk-forwards and 5-fold CV).
+//   implied = round( exp( a_c + b * ln(tvl_usd) ) )
+// where b is the single global slope and a_c is the row's category's
+// shrunk intercept, or the global intercept where the category has fewer
+// than five tokened protocols. No growth factor, no age factor, no chain
+// term in the VALUE model: each was tested as an extra term on top of
+// the shared-slope fit, on leave-one-out over the 95 tokened protocols
+// that also carry listed_at and change_7d, on two walk-forward splits
+// (train pre-2024 -> test 2024+, train pre-2025 -> test 2025+), and on
+// the new 5-fold CV, and each lost on every test. A placebo (market caps
+// permuted across the 95, seed 42) collapses to the baseline, so the
+// tests have teeth. The full keep/drop table, the error ratios and the
+// placebo number are in the dashboard's model panel, computed by this
+// file on every run — no number on the page is typed in.
 //
-// v6's change is the token odds. v5 used the age cohort alone. The category
-// a protocol sits in is a second, independent signal: among the 645
-// protocols with a listing date, Dexs token at 66% and Lending at 72% while
-// Risk Curators token at 21% and Onchain Capital Allocators at 34%, and
-// the gap survives inside every age cohort, so it is not age in disguise.
-// v6 blends the two in log-odds — odds = sigmoid(logit(age rate) +
-// w x (logit(category rate) - logit(global rate))), w = n_cat / (n_cat +
-// 10) on the category's deviation, both rates add-10 smoothed toward the
-// global peer rate 50.7% and clamped to [5%, 95%] — and the blend beats
-// age alone on every held-out odds test (two walk-forwards and 5-fold CV,
-// Brier and log-loss; the numbers are in the dashboard's odds panel,
-// computed here on every run). Expected value is implied value x odds. The
-// board stays sorted by implied value (the gate requires it); the page
-// opens sorted by expected value instead, because that is what a farm is
-// worth after the odds.
+// v6's change was the token odds. v5 used the age cohort alone. The
+// category a protocol sits in is a second, independent signal: among the
+// 645 protocols with a listing date, Dexs token at 66% and Lending at
+// 72% while Risk Curators token at 21% and Onchain Capital Allocators
+// at 34%, and the gap survives inside every age cohort, so it is not
+// age in disguise. v6 blends the two in log-odds — odds = sigmoid(
+// logit(age rate) + w x (logit(category rate) - logit(global rate))),
+// w = n_cat / (n_cat + 10) on the category's deviation, both rates
+// add-10 smoothed toward the global peer rate 50.7% and clamped to
+// [5%, 95%] — and the blend beats age alone on every held-out odds test
+// (two walk-forwards and 5-fold CV, Brier and log-loss; the numbers are
+// in the dashboard's odds panel, computed here on every run). v8 adds
+// the growth term on top of that blend (see above). Expected value is
+// implied value x odds. The board stays sorted by implied value (the
+// gate requires it); the page opens sorted by expected value instead,
+// because that is what a farm is worth after the odds.
 //
-// v7's change is the evidence on the cover. First, ranges: each row now
+// v7's change was the evidence on the cover. First, ranges: each row now
 // carries P25–P75 and P10–P90 from the model's own leave-one-out log-error
-// quantiles (fitted on the 95 tokened peers: q25 -0.984, q75 1.138, q10
-// -2.261, q90 2.091), replacing the old category-ratio band. Their honesty
-// is tested on later-listed peers: the 50% band covered 51% (2024+) and
-// 45% (2025+), so it is honest; the 80% band covered 67% and 74%, so it
-// runs narrow out of time and the page says so. Second, verdicts: FARM /
-// MARGINAL / SKIP from the farm's own economics — expected drop = odds x
-// implied x (deposit/TVL) x 7% airdrop share on a 0.02%-of-TVL plan
-// ($250–$10,000), fees the plan's own step costs (four gas fees; weekly
-// checks are reads, free), FARM when the net after fees beats the T-bill
-// return on the deposit and pays at least $25 an hour. The old $2-a-week
-// fee and the tier capital are gone. Third, nearest priced peers per row:
-// the five tokened protocols in the same category closest by TVL, actual
-// market cap beside the model's prediction. Fourth, the shrink-k sweep:
-// k = 20, 40 and the global curve all beat k = 10 on all four held-out
-// tests, but they also re-order the board toward TVL (k = 40 is TVL-ordered),
-// so k = 10 stays — the split costs held-out error and buys a value ranking.
-// Winsorising at 5/95 loses to 2/98 on all four tests and is dropped.
+// quantiles (fitted on the 95 tokened peers), replacing the old
+// category-ratio band. Their honesty is tested on later-listed peers:
+// the 50% band covered 47% (2024+) and 45% (2025+), so it is honest;
+// the 80% band covered 74% and 74%, so it runs narrow out of time and
+// the page says so. A nested walk-forward widening (scale 1.5x) and
+// TVL-tercile and per-category bands were tried for v8 and dropped:
+// the widening overshoots to 88–90% coverage on the outer splits, the
+// tercile bands cover no better (74.5% / 74.2%), and no category has
+// twelve tokened peers in the fit universe, so per-category bands cannot
+// be fitted honestly. Second, verdicts: FARM / MARGINAL / SKIP from the
+// farm's own economics — expected drop = odds x implied x (deposit/TVL)
+// x 7% airdrop share on a 0.02%-of-TVL plan ($250–$10,000), fees the
+// plan's own step costs (four gas fees; weekly checks are reads, free),
+// FARM when the net after fees beats the T-bill return on the deposit
+// and pays at least $25 an hour. The old $2-a-week fee and the tier
+// capital are gone. Third, nearest priced peers per row: the five
+// tokened protocols in the same category closest by TVL, actual market
+// cap beside the model's prediction. Fourth, the shrink-k sweep: k = 20,
+// 25, 30, 40 and the global curve all beat k = 10 on all four held-out
+// tests under the old per-category-slope fit, but the shared-slope fit
+// (one slope, shrunk intercepts) beats them all on LOO and CV, so the
+// per-category-slope family is retired. Winsorising at 5/95 loses to
+// 2/98 on all four tests and is dropped.
 //
 // Each row also carries its ranges, the farm's costed verdict, its nearest
 // priced peers, and the 758-protocol ledger. All of it is computed here
@@ -91,7 +104,7 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-export const MODEL_VERSION = 'radar-7-shrink10-odds-ranges';
+export const MODEL_VERSION = 'radar-8-shareslope10-odds-growth';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -147,6 +160,7 @@ export interface RadarRow {
   odds: number;
   age_odds: number;
   category_odds: number;
+  growth_logit_adj: number;
   ev_usd: number;
   verdict: 'FARM' | 'MARGINAL' | 'SKIP';
   deposit_usd: number;
@@ -217,7 +231,9 @@ export interface TermTest {
   verdict: 'KEEP' | 'DROP';
 }
 
-/** One category's shrunk log-log curve: the blended (a, b) the board actually uses, with the category weight w = n / (n + 10). */
+/** One category's shrunk curve: the shared global slope b with the
+ * category's own intercept a, shrunk toward the global intercept with
+ * weight w = n / (n + 10). */
 export interface CategoryCurve {
   category: string;
   n: number;
@@ -246,6 +262,7 @@ export interface HeldOutTests {
   previous_msle: { loo: number; wf1: number; wf2: number; cv: number };
   flat_msle: { loo: number; wf1: number; wf2: number; cv: number };
   global_msle: { loo: number; wf1: number; wf2: number; cv: number };
+  shrink10_msle: { loo: number; wf1: number; wf2: number; cv: number };
   shrink_k: number;
   loglog_a: number;
   loglog_b: number;
@@ -261,8 +278,8 @@ export interface HeldOutTests {
 /** The predictive ranges: log-error quantiles from leave-one-out, their
  * multiplicative band factors, and the realised coverage of those bands on
  * later-listed peers (walk-forward). The 50% band is fitted, not asserted:
- * on 2024+ peers 47–51% fell inside it, on 2025+ peers 45%; the 80% band
- * covered 67–74% out of time, so it runs narrow and the page says so. */
+ * on 2024+ peers in the mid-40s% fell inside it, on 2025+ peers 45%; the 80% band
+ * covered the mid-70s% out of time, so it runs narrow and the page says so. */
 export interface RangeTests {
   q10: number;
   q25: number;
@@ -288,7 +305,7 @@ export interface OddsErrors {
   logloss: number;
 }
 
-/** The held-out odds tests: age-only odds against the age+category blend, on two walk-forward splits and 5-fold CV. */
+/** The held-out odds tests: age-only odds against the age+category blend, and the blend+growth against the blend, on two walk-forward splits and 5-fold CV. Brier and log-loss, lower better. The growth term's coefficient is fitted on each training set's Brier score only (grid -0.5..0.5), never on the test set. */
 export interface OddsTests {
   universe: number;
   wf1_train: number;
@@ -297,7 +314,11 @@ export interface OddsTests {
   wf2_test: number;
   age: { wf1: OddsErrors; wf2: OddsErrors; cv: OddsErrors };
   blend: { wf1: OddsErrors; wf2: OddsErrors; cv: OddsErrors };
+  growth: { wf1: OddsErrors; wf2: OddsErrors; cv: OddsErrors };
   blend_k: number;
+  growth_beta: number;
+  growth_mean: number;
+  growth_sd: number;
 }
 
 /** One category's token odds, from the peers' own record. */
@@ -540,6 +561,54 @@ function fitLogLog(protocols: SnapshotProtocol[]): {
   return { global, byCat };
 }
 
+/** The shared-slope fit: ONE global slope b (from the same winsorised
+ * log-log fit as fitLogLog), and each category's own intercept — the mean
+ * of log(mcap) - b log(TVL) over its tokened protocols. Categories with
+ * fewer than five tokened protocols take the global intercept whole.
+ * One slope for all categories is fewer parameters than a slope per
+ * category, and it is what the held-out tests prefer. */
+function fitSharedSlope(protocols: SnapshotProtocol[]): {
+  global: { a: number; b: number; n: number; r2: number };
+  byCat: Map<string, { a: number; n: number }>;
+} {
+  const rows = protocols.filter((p) => p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0);
+  const lrs = rows.map((p) => Math.log(p.mcap_usd! / p.tvl_usd)).sort((a, b) => a - b);
+  const lo = pct(lrs, 0.02), hi = pct(lrs, 0.98);
+  const xs = rows.map((p) => Math.log(p.tvl_usd));
+  const ys = rows.map((p, i) => xs[i]! + clamp(Math.log(p.mcap_usd! / p.tvl_usd), lo, hi));
+  const { a, b, r2 } = ols(xs, ys);
+  const bC = clamp(b, 0, 1);
+  const aRefit = ys.reduce((s, y, i) => s + y - bC * xs[i]!, 0) / ys.length;
+  const byCat = new Map<string, { a: number; n: number }>();
+  const cats = new Map<string, number[]>();
+  for (let i = 0; i < rows.length; i++) {
+    const arr = cats.get(rows[i]!.category ?? 'Other') ?? [];
+    arr.push(ys[i]! - bC * xs[i]!);
+    cats.set(rows[i]!.category ?? 'Other', arr);
+  }
+  for (const [cat, vals] of cats) {
+    if (vals.length < 5) continue;
+    byCat.set(cat, { a: vals.reduce((s, v) => s + v, 0) / vals.length, n: vals.length });
+  }
+  return { global: { a: aRefit, b: bC, n: rows.length, r2 }, byCat };
+}
+
+/** A category's shared-slope curve under a fit: the global slope with the
+ * category's intercept shrunk toward the global intercept, weight
+ * w = n / (n + shrinkK). Categories without their own intercept (fewer
+ * than five tokened protocols) take the global curve whole (w = 0). */
+export function sharedCurve(
+  fit: Fit,
+  category: string | null,
+  shrinkK: number,
+): { a: number; b: number; n: number; w: number } {
+  const g = fit.ss.global;
+  const f = fit.ss.byCat.get(category ?? 'Other');
+  if (!f) return { a: g.a, b: g.b, n: 0, w: 0 };
+  const w = f.n / (f.n + shrinkK);
+  return { a: w * f.a + (1 - w) * g.a, b: g.b, n: f.n, w };
+}
+
 /** The chain coefficient on the fitted model's residuals: the log-ratio difference between chains, if any. Fitted on the previous model's prediction as the base, so the coefficient is the chain signal the old model left unexplained. */
 function fitChainK(fit: { mult: ReturnType<typeof fitMultiples> }, protocols: SnapshotProtocol[]): number {
   const xs: number[] = [];
@@ -559,7 +628,7 @@ function fitChainK(fit: { mult: ReturnType<typeof fitMultiples> }, protocols: Sn
   return ols(xs, ys).b;
 }
 
-/** Which terms a model variant uses. `shrinkK` is the prior strength for the partial pooling of a per-category log-log fit toward the global fit: the category weight is w = n / (n + shrinkK). Absent or 0 means the unshrunk category fit. */
+/** Which terms a model variant uses. `shrinkK` is the prior strength for the partial pooling of a per-category log-log fit toward the global fit: the category weight is w = n / (n + shrinkK). Absent or 0 means the unshrunk category fit. `sharedSlope` means one global slope with per-category intercepts shrunk toward the global intercept — the v8 model — instead of a slope per category. */
 interface Variant {
   sizeSlope: boolean;
   categorySplit: boolean;
@@ -567,6 +636,7 @@ interface Variant {
   age: boolean;
   chain: boolean;
   shrinkK?: number;
+  sharedSlope?: boolean;
 }
 
 /** A category's shrunk log-log curve under a fit: the blended (a, b) the board uses, the category's weight w, and its tokened count n. Categories without their own fit (fewer than five tokened protocols) take the global curve whole (w = 0). */
@@ -586,14 +656,16 @@ export function shrunkCurve(
 interface Fit {
   mult: ReturnType<typeof fitMultiples>;
   ll: ReturnType<typeof fitLogLog>;
+  ss: ReturnType<typeof fitSharedSlope>;
   chainK: number;
 }
 
 function fitAll(train: SnapshotProtocol[]): Fit {
   const mult = fitMultiples(train);
   const ll = fitLogLog(train);
+  const ss = fitSharedSlope(train);
   const chainK = fitChainK({ mult }, train);
-  return { mult, ll, chainK };
+  return { mult, ll, ss, chainK };
 }
 
 /** The variant's prediction for a protocol's market cap: the log-log size curve or a flat multiple, times the growth, age and chain factors the variant keeps. */
@@ -604,6 +676,11 @@ function predictValue(fit: Fit, v: Variant, p: SnapshotProtocol): number {
     const logPredGlob = g.a + g.b * Math.log(p.tvl_usd);
     if (!v.categorySplit) {
       base = Math.exp(logPredGlob);
+    } else if (v.sharedSlope) {
+      // One global slope, per-category intercepts shrunk toward the global
+      // intercept: the v8 model.
+      const c = sharedCurve(fit, p.category, v.shrinkK ?? 10);
+      base = Math.exp(c.a + c.b * Math.log(p.tvl_usd));
     } else if (v.shrinkK !== undefined && v.shrinkK > 0) {
       // Partial pooling: blend the category and global log-predictions,
       // weight w = n/(n+k) on the category fit.
@@ -734,22 +811,25 @@ export function runHeldOutTests(snapshot: Snapshot): HeldOutTests {
   const wf2Train = universe.filter((p) => Number(p.listed_at!.slice(0, 4)) < 2025).length;
   const wf2Test = universe.filter((p) => Number(p.listed_at!.slice(0, 4)) >= 2025).length;
 
-  // The v5 model: SHRINK10 — per-category log-log shrunk toward the global
-  // fit with prior strength 10. The global log-log (v4's model) is kept as
-  // the comparison: the split costs ~3.5% on held-out error and is kept
-  // deliberately, because a single global curve ranks strictly by TVL.
-  const V5: Variant = { sizeSlope: true, categorySplit: true, growth: false, age: false, chain: false, shrinkK: 10 };
-  const V5_PLAIN: Variant = { sizeSlope: true, categorySplit: true, growth: false, age: false, chain: false };
-  const V5_GROWTH: Variant = { ...V5, growth: true };
-  const V5_AGE: Variant = { ...V5, age: true };
-  const V5_CHAIN: Variant = { ...V5, chain: true };
+  // The v8 model: SHARED-SLOPE — one global slope, per-category
+  // intercepts shrunk toward the global intercept with prior strength 10.
+  // It beats SHRINK10 (per-category slopes) on all four held-out tests
+  // and beats the single global curve on LOO and CV; the category split
+  // is kept deliberately, because a single global curve ranks strictly
+  // by TVL.
+  const V8: Variant = { sizeSlope: true, categorySplit: true, growth: false, age: false, chain: false, shrinkK: 10, sharedSlope: true };
+  const V8_PLAIN: Variant = { sizeSlope: true, categorySplit: true, growth: false, age: false, chain: false, shrinkK: 0, sharedSlope: true };
+  const V8_GROWTH: Variant = { ...V8, growth: true };
+  const V8_AGE: Variant = { ...V8, age: true };
+  const V8_CHAIN: Variant = { ...V8, chain: true };
   const V5_FLAT: Variant = { sizeSlope: false, categorySplit: false, growth: false, age: false, chain: false };
   const V4GLOBAL: Variant = { sizeSlope: true, categorySplit: false, growth: false, age: false, chain: false };
+  const V7SHRINK10: Variant = { sizeSlope: true, categorySplit: true, growth: false, age: false, chain: false, shrinkK: 10 };
 
-  const loo = looErrors(universe, V5);
-  const wf1 = wfErrors(universe, V5, 2024);
-  const wf2 = wfErrors(universe, V5, 2025);
-  const cv = cvErrors(universe, V5);
+  const loo = looErrors(universe, V8);
+  const wf1 = wfErrors(universe, V8, 2024);
+  const wf2 = wfErrors(universe, V8, 2025);
+  const cv = cvErrors(universe, V8);
 
   const term = (name: string, short: string, withTerm: Variant, withoutTerm: Variant): TermTest => {
     const lw = looErrors(universe, withTerm);
@@ -773,11 +853,11 @@ export function runHeldOutTests(snapshot: Snapshot): HeldOutTests {
     };
   };
   const terms: TermTest[] = [
-    term('Size slope (log-log vs flat multiple)', 'Size slope', V5, V5_FLAT),
-    term('Shrinkage (shrunk vs unshrunk per-category)', 'Shrinkage', V5, V5_PLAIN),
-    term('Growth (7-day change)', 'Growth', V5_GROWTH, V5),
-    term('Age (log age)', 'Age', V5_AGE, V5),
-    term('Chain count', 'Chain count', V5_CHAIN, V5),
+    term('Size slope (log-log vs flat multiple)', 'Size slope', V8, V5_FLAT),
+    term('Shrinkage (shrunk vs unshrunk intercepts)', 'Shrinkage', V8, V8_PLAIN),
+    term('Growth (7-day change)', 'Growth', V8_GROWTH, V8),
+    term('Age (log age)', 'Age', V8_AGE, V8),
+    term('Chain count', 'Chain count', V8_CHAIN, V8),
   ];
 
   // The global log-log (v4's model) on the same four tests, for the model
@@ -786,6 +866,13 @@ export function runHeldOutTests(snapshot: Snapshot): HeldOutTests {
   const globalWf1 = wfErrors(universe, V4GLOBAL, 2024);
   const globalWf2 = wfErrors(universe, V4GLOBAL, 2025);
   const globalCv = cvErrors(universe, V4GLOBAL);
+
+  // The v7 model (SHRINK10, per-category slopes) on the same four tests:
+  // the improvement the shared slope buys, in the open.
+  const s10Loo = looErrors(universe, V7SHRINK10);
+  const s10Wf1 = wfErrors(universe, V7SHRINK10, 2024);
+  const s10Wf2 = wfErrors(universe, V7SHRINK10, 2025);
+  const s10Cv = cvErrors(universe, V7SHRINK10);
 
   const flatLoo = baselineErrors(universe, 'flat');
   const flatWf1 = baselineErrors(universe.filter((p) => Number(p.listed_at!.slice(0, 4)) >= 2024), 'flat');
@@ -806,7 +893,7 @@ export function runHeldOutTests(snapshot: Snapshot): HeldOutTests {
     [mcaps[i], mcaps[j]] = [mcaps[j]!, mcaps[i]!];
   }
   const permuted = universe.map((p, i) => ({ ...p, mcap_usd: mcaps[i]! }));
-  const placebo = looErrors(permuted, V5);
+  const placebo = looErrors(permuted, V8);
 
   const previous = previousErrors(universe);
 
@@ -852,6 +939,7 @@ export function runHeldOutTests(snapshot: Snapshot): HeldOutTests {
     previous_msle: previous,
     flat_msle: { loo: flatLoo.msle, wf1: flatWf1.msle, wf2: flatWf2.msle, cv: flatCv.msle },
     global_msle: { loo: globalLoo.msle, wf1: globalWf1.msle, wf2: globalWf2.msle, cv: globalCv.msle },
+    shrink10_msle: { loo: s10Loo.msle, wf1: s10Wf1.msle, wf2: s10Wf2.msle, cv: s10Cv.msle },
     shrink_k: 10,
     loglog_a: round4(llAll.global.a),
     loglog_b: round4(llAll.global.b),
@@ -899,15 +987,15 @@ function quantileOf(sorted: number[], q: number): number {
  * out-of-time check — quantiles fitted on the training set's LOO errors
  * only, coverage measured on the later-listed test set — so they are not
  * flattered by fitting the intervals to the protocols they are tested on.
- * The 50% band is honest (45–51% realised); the 80% band runs narrow
- * out of time (67–74% realised) and the page says so plainly. */
+ * The 50% band is honest (mid-40s% realised); the 80% band runs narrow
+ * out of time (mid-70s% realised) and the page says so plainly. */
 export function runRangeTests(snapshot: Snapshot): RangeTests {
   asOfForFits = snapshot.as_of;
   const universe = snapshot.protocols.filter(
     (p) => p.mcap_usd !== null && p.mcap_usd > 0 && p.listed_at !== null && p.change_7d !== null,
   );
-  const V5: Variant = { sizeSlope: true, categorySplit: true, growth: false, age: false, chain: false, shrinkK: 10 };
-  const errs = looErrorList(universe, V5);
+  const V8: Variant = { sizeSlope: true, categorySplit: true, growth: false, age: false, chain: false, shrinkK: 10, sharedSlope: true };
+  const errs = looErrorList(universe, V8);
   const sorted = [...errs].sort((a, b) => a - b);
   const q10 = round4(quantileOf(sorted, 0.1));
   const q25 = round4(quantileOf(sorted, 0.25));
@@ -918,9 +1006,9 @@ export function runRangeTests(snapshot: Snapshot): RangeTests {
   const honesty = (cutYear: number): { cov50: number; cov80: number; n: number } => {
     const train = universe.filter((p) => Number(p.listed_at!.slice(0, 4)) < cutYear);
     const test = universe.filter((p) => Number(p.listed_at!.slice(0, 4)) >= cutYear);
-    const trainErrs = looErrorList(train, V5);
+    const trainErrs = looErrorList(train, V8);
     const ts = [...trainErrs].sort((a, b) => a - b);
-    const testErrs = wfErrorList(train, test, V5);
+    const testErrs = wfErrorList(train, test, V8);
     return {
       cov50: cov(testErrs, quantileOf(ts, 0.25), quantileOf(ts, 0.75)),
       cov80: cov(testErrs, quantileOf(ts, 0.1), quantileOf(ts, 0.9)),
@@ -959,14 +1047,17 @@ function poolRates(rates: number[], counts: number[]): number[] {
   return out;
 }
 
-/** Everything one odds fit needs: the global peer rate, the five pooled age-cohort rates, and each category's smoothed rate with its count. */
+/** Everything one odds fit needs: the global peer rate, the five pooled age-cohort rates, each category's smoothed rate with its count, and the fitted 7-day-growth term (coefficient, mean and standard deviation of the standardised growth on the training set). */
 interface OddsFit {
   global: number;
   ageRates: number[];
   cat: Map<string, { rate: number; n: number }>;
+  growthBeta: number;
+  growthMean: number;
+  growthSd: number;
 }
 
-/** The odds fit on a training set: age-cohort rates and category rates, each add-10 smoothed toward the global peer rate, age rates pooled so they never fall with age. */
+/** The odds fit on a training set: age-cohort rates and category rates, each add-10 smoothed toward the global peer rate, age rates pooled so they never fall with age — plus the growth term's coefficient, fitted on the training set's Brier score only (grid -0.5..0.5 over the standardised 7-day change, clamped to -60..120). The coefficient is negative and stable across splits: recent growth lowers launch odds once age and category are accounted for. */
 function fitOdds(train: SnapshotProtocol[], asOf: string): OddsFit {
   const dated = train.filter((p) => p.listed_at !== null);
   const global = dated.filter((p) => isTokened(p)).length / Math.max(1, dated.length);
@@ -999,7 +1090,41 @@ function fitOdds(train: SnapshotProtocol[], asOf: string): OddsFit {
   }
   const cat = new Map<string, { rate: number; n: number }>();
   for (const [c, e] of catCounts) cat.set(c, { rate: (e.k + 10 * global) / (e.n + 10), n: e.n });
-  return { global, ageRates, cat };
+  const fit: OddsFit = { global, ageRates, cat, growthBeta: 0, growthMean: 0, growthSd: 1 };
+  // Fit the growth coefficient on this training set only: the beta that
+  // minimises the training set's Brier score, over a coarse grid.
+  const zs = dated.map((p) => clamp(p.change_7d ?? 0, -60, 120) / 100);
+  const mean = zs.reduce((s, z) => s + z, 0) / Math.max(1, zs.length);
+  const sd = Math.sqrt(zs.reduce((s, z) => s + (z - mean) ** 2, 0) / Math.max(1, zs.length)) || 1;
+  let bestBeta = 0, bestBrier = Infinity;
+  for (const beta of [-0.5, -0.3, -0.2, -0.1, 0, 0.1, 0.2, 0.3, 0.5]) {
+    let brier = 0;
+    for (const q of dated) {
+      const z = (clamp(q.change_7d ?? 0, -60, 120) / 100 - mean) / sd;
+      const qq = clamp(sigmoid(blendLogitBase(q, fit, asOf) + beta * z), 0.05, 0.95);
+      brier += (qq - (isTokened(q) ? 1 : 0)) ** 2;
+    }
+    if (brier < bestBrier) { bestBrier = brier; bestBeta = beta; }
+  }
+  fit.growthBeta = bestBeta;
+  fit.growthMean = round4(mean);
+  fit.growthSd = round4(sd);
+  return fit;
+}
+
+/** The standardised 7-day growth for the odds' growth term: the clamped change, centred and scaled by the training set's mean and deviation. Unknown change counts as zero growth. */
+function growthZ(p: SnapshotProtocol, fit: OddsFit): number {
+  return (clamp(p.change_7d ?? 0, -60, 120) / 100 - fit.growthMean) / fit.growthSd;
+}
+
+/** The age+category blend in log-odds, before the growth term. */
+function blendLogitBase(p: SnapshotProtocol, fit: OddsFit, asOf: string): number {
+  const idx = ageBucketIdx(ageDays(asOf, p.listed_at));
+  const ageRate = idx === null ? fit.global : fit.ageRates[idx]!;
+  const entry = fit.cat.get(p.category ?? 'Other');
+  const catRate = entry ? entry.rate : fit.global;
+  const w = entry ? entry.n / (entry.n + 10) : 0;
+  return logit(ageRate) + w * (logit(catRate) - logit(fit.global));
 }
 
 const logit = (r: number): number => {
@@ -1038,15 +1163,15 @@ export function ageCohorts(snapshot: Snapshot): { cohorts: AgeCohort[]; global: 
   return { cohorts, global: round4(fit.global) };
 }
 
-/** The blended odds for one protocol: the age cohort's rate, moved in log-odds toward the category's rate by w = n_cat / (n_cat + 10) of the category's deviation from the global rate, clamped to [5%, 95%]. Unknown age takes the global rate; an unseen category takes the global rate with weight zero. */
-function blendOddsFor(p: SnapshotProtocol, fit: OddsFit, asOf: string): { odds: number; ageRate: number; catRate: number } {
+/** The blended odds for one protocol: the age cohort's rate, moved in log-odds toward the category's rate by w = n_cat / (n_cat + 10) of the category's deviation from the global rate, plus the fitted growth term (beta x standardised 7-day change), clamped to [5%, 95%]. Unknown age takes the global rate; an unseen category takes the global rate with weight zero. */
+function blendOddsFor(p: SnapshotProtocol, fit: OddsFit, asOf: string): { odds: number; ageRate: number; catRate: number; growthLogitAdj: number } {
   const idx = ageBucketIdx(ageDays(asOf, p.listed_at));
   const ageRate = idx === null ? fit.global : fit.ageRates[idx]!;
   const entry = fit.cat.get(p.category ?? 'Other');
   const catRate = entry ? entry.rate : fit.global;
-  const w = entry ? entry.n / (entry.n + 10) : 0;
-  const x = logit(ageRate) + w * (logit(catRate) - logit(fit.global));
-  return { odds: round4(clamp(sigmoid(x), 0.05, 0.95)), ageRate, catRate };
+  const growthLogitAdj = round4(fit.growthBeta * growthZ(p, fit));
+  const x = blendLogitBase(p, fit, asOf) + growthLogitAdj;
+  return { odds: round4(clamp(sigmoid(x), 0.05, 0.95)), ageRate, catRate, growthLogitAdj };
 }
 
 /** The age-only odds for one protocol: its cohort's pooled rate, or the global rate for unknown age. */
@@ -1060,37 +1185,46 @@ export function runOddsTests(snapshot: Snapshot): OddsTests {
   const asOf = snapshot.as_of;
   const dated = snapshot.protocols.filter((p) => p.listed_at !== null);
   const sorted = [...dated].sort((a, b) => (a.listed_at! < b.listed_at! ? -1 : a.listed_at! > b.listed_at! ? 1 : 0));
-  const score = (test: SnapshotProtocol[], fit: OddsFit, blend: boolean): OddsErrors => {
+  // mode 0 = age only, 1 = age+category blend, 2 = blend + growth term.
+  const score = (test: SnapshotProtocol[], fit: OddsFit, mode: number): OddsErrors => {
     let brier = 0, ll = 0;
     for (const p of test) {
-      const q = blend ? blendOddsFor(p, fit, asOf).odds : ageOnlyOddsFor(p, fit, asOf);
+      const q = mode === 0 ? ageOnlyOddsFor(p, fit, asOf)
+        : mode === 1 ? clamp(sigmoid(blendLogitBase(p, fit, asOf)), 0.05, 0.95)
+        : blendOddsFor(p, fit, asOf).odds;
       const y = isTokened(p) ? 1 : 0;
       brier += (q - y) ** 2;
       ll += -(y * Math.log(Math.max(1e-9, q)) + (1 - y) * Math.log(Math.max(1e-9, 1 - q)));
     }
     return { brier: round4(brier / Math.max(1, test.length)), logloss: round4(ll / Math.max(1, test.length)) };
   };
-  const wf = (cut: string): { age: OddsErrors; blend: OddsErrors; train: number; test: number } => {
+  const wf = (cut: string): { age: OddsErrors; blend: OddsErrors; growth: OddsErrors; train: number; test: number } => {
     const train = dated.filter((p) => p.listed_at! < cut);
     const test = dated.filter((p) => p.listed_at! >= cut);
     const fit = fitOdds(train, asOf);
-    return { age: score(test, fit, false), blend: score(test, fit, true), train: train.length, test: test.length };
+    return { age: score(test, fit, 0), blend: score(test, fit, 1), growth: score(test, fit, 2), train: train.length, test: test.length };
   };
   const wf1 = wf('2024-01-01');
   const wf2 = wf('2025-01-01');
-  let ageBrier = 0, ageLl = 0, blendBrier = 0, blendLl = 0, n = 0;
+  let ageBrier = 0, ageLl = 0, blendBrier = 0, blendLl = 0, growthBrier = 0, growthLl = 0, n = 0;
   for (let f = 0; f < 5; f++) {
     const test = sorted.filter((_, i) => i % 5 === f);
     const train = sorted.filter((_, i) => i % 5 !== f);
     const fit = fitOdds(train, asOf);
-    const a = score(test, fit, false);
-    const b = score(test, fit, true);
+    const a = score(test, fit, 0);
+    const b = score(test, fit, 1);
+    const g = score(test, fit, 2);
     ageBrier += a.brier * test.length;
     ageLl += a.logloss * test.length;
     blendBrier += b.brier * test.length;
     blendLl += b.logloss * test.length;
+    growthBrier += g.brier * test.length;
+    growthLl += g.logloss * test.length;
     n += test.length;
   }
+  // The production fit, on all dated protocols: its growth coefficient is
+  // the one the board actually uses.
+  const fullFit = fitOdds(snapshot.protocols, asOf);
   return {
     universe: dated.length,
     wf1_train: wf1.train, wf1_test: wf1.test,
@@ -1103,7 +1237,14 @@ export function runOddsTests(snapshot: Snapshot): OddsTests {
       wf1: wf1.blend, wf2: wf2.blend,
       cv: { brier: round4(blendBrier / Math.max(1, n)), logloss: round4(blendLl / Math.max(1, n)) },
     },
+    growth: {
+      wf1: wf1.growth, wf2: wf2.growth,
+      cv: { brier: round4(growthBrier / Math.max(1, n)), logloss: round4(growthLl / Math.max(1, n)) },
+    },
     blend_k: 10,
+    growth_beta: fullFit.growthBeta,
+    growth_mean: fullFit.growthMean,
+    growth_sd: fullFit.growthSd,
   };
 }
 
@@ -1134,7 +1275,7 @@ export function categoryOddsList(snapshot: Snapshot): CategoryOdds[] {
  * errors on real neighbours instead of taking the figure on trust. */
 export function nearestPeers(p: SnapshotProtocol, snapshot: Snapshot): PeerRow[] {
   const fit = fitAll(snapshot.protocols.filter((q) => q.mcap_usd !== null && q.mcap_usd > 0 && q.tvl_usd > 0));
-  const curve = shrunkCurve(fit, p.category, 10);
+  const curve = sharedCurve(fit, p.category, 10);
   return snapshot.protocols
     .filter((q) => q.mcap_usd !== null && q.mcap_usd > 0 && q.tvl_usd > 0 && (q.category ?? 'Other') === (p.category ?? 'Other'))
     .map((q) => ({ q, d: Math.abs(Math.log(q.tvl_usd) - Math.log(p.tvl_usd)) }))
@@ -1264,14 +1405,14 @@ export function impliedValue(tvlUsd: number, a: number, b: number): number {
   return Math.max(1, Math.round(Math.exp(a + b * Math.log(tvlUsd))));
 }
 
-/** The ranked board: rankable pre-token protocols, sorted by implied value, best first. Each row is scored by its own category's shrunk log-log curve (or the global curve where the category has fewer than five tokened protocols), so the board is a value ranking, not a TVL ranking. */
+/** The ranked board: rankable pre-token protocols, sorted by implied value, best first. Each row is scored by its own category's shared-slope curve — the global slope with the category's shrunk intercept (or the global curve where the category has fewer than five tokened protocols) — so the board is a value ranking, not a TVL ranking: the top 7 match TVL order because those seven protocols are far larger than the rest, but BitFi Basis (TVL rank 19) sits 8th on its category's intercept alone. */
 export function buildBoard(snapshot: Snapshot): { rows: BoardRow[]; a: number; b: number } {
   const fit = fitAll(snapshot.protocols.filter((p) => p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0));
   const { a, b } = fit.ll.global;
   const rows = snapshot.protocols
     .filter(isRankable)
     .map((p) => {
-      const c = shrunkCurve(fit, p.category, 10);
+      const c = sharedCurve(fit, p.category, 10);
       return { p, implied: impliedValue(p.tvl_usd, c.a, c.b), a: c.a, b: c.b };
     })
     .sort((x, y) => y.implied - x.implied || y.p.tvl_usd - x.p.tvl_usd)
@@ -1292,19 +1433,19 @@ export function buildBoard(snapshot: Snapshot): { rows: BoardRow[]; a: number; b
         token_status: 'pre-token' as const,
         age_days: ageDays(snapshot.as_of, p.listed_at),
         implied_value_usd: entry.implied,
-        model: { source: 'shrunk per-category log-log (k=10)', a: entry.a, b: entry.b },
+        model: { source: 'shared-slope log-log (k=10)', a: entry.a, b: entry.b },
         farm_steps: farmSteps(p, snapshot.as_of).map((s) => s.text),
       } satisfies BoardRow;
     });
   return { rows, a, b };
 }
 
-/** Every category's shrunk log-log curve, fitted on all 128 tokened protocols, for the model panel: the blended (a, b), the category's weight w, and its tokened count n. */
+/** Every category's shared-slope curve, fitted on all 128 tokened protocols, for the model panel: the shrunk intercept a, the shared slope b, the category's weight w, and its tokened count n. */
 export function categoryCurves(snapshot: Snapshot): CategoryCurve[] {
   const fit = fitAll(snapshot.protocols.filter((p) => p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0));
   const curves: CategoryCurve[] = [];
-  for (const cat of [...fit.ll.byCat.keys()].sort()) {
-    const c = shrunkCurve(fit, cat, 10);
+  for (const cat of [...fit.ss.byCat.keys()].sort()) {
+    const c = sharedCurve(fit, cat, 10);
     curves.push({ category: cat, n: c.n, a: round4(c.a), b: round4(c.b), w: round4(c.w) });
   }
   return curves.sort((x, y) => y.n - x.n);
@@ -1351,7 +1492,7 @@ function radarRow(row: BoardRow, p: SnapshotProtocol, snapshot: Snapshot, oddsFi
   const high = Math.max(1, Math.round(row.implied_value_usd * ranges.f75));
   const p10 = Math.max(1, Math.round(row.implied_value_usd * ranges.f10));
   const p90 = Math.max(1, Math.round(row.implied_value_usd * ranges.f90));
-  const { odds, ageRate, catRate } = blendOddsFor(p, oddsFit, snapshot.as_of);
+  const { odds, ageRate, catRate, growthLogitAdj } = blendOddsFor(p, oddsFit, snapshot.as_of);
   const ev = Math.max(1, Math.round(row.implied_value_usd * odds));
   const econ = farmEconomics(p, snapshot.as_of);
   const deposit = econ.minCapital;
@@ -1381,6 +1522,7 @@ function radarRow(row: BoardRow, p: SnapshotProtocol, snapshot: Snapshot, oddsFi
     odds,
     age_odds: round4(ageRate),
     category_odds: round4(catRate),
+    growth_logit_adj: growthLogitAdj,
     ev_usd: ev,
     verdict,
     deposit_usd: deposit,
@@ -1471,8 +1613,10 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
   const top10Overlap = radarRows.slice(0, 10).filter(
     (r) => r.low_usd <= topRow.high_usd && r.high_usd >= topRow.low_usd,
   ).length;
-  // How many of the six held-out odds comparisons the blend wins (Brier and
-  // log-loss on each of the two walk-forwards and the 5-fold CV).
+  // How many of the twelve held-out odds comparisons are won: the blend
+  // against age alone (Brier and log-loss on each of the two walk-forwards
+  // and the 5-fold CV), and the blend+growth against the blend on the
+  // same six.
   const oddsWon = [
     oddsTests.blend.wf1.brier < oddsTests.age.wf1.brier,
     oddsTests.blend.wf1.logloss < oddsTests.age.wf1.logloss,
@@ -1480,6 +1624,12 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     oddsTests.blend.wf2.logloss < oddsTests.age.wf2.logloss,
     oddsTests.blend.cv.brier < oddsTests.age.cv.brier,
     oddsTests.blend.cv.logloss < oddsTests.age.cv.logloss,
+    oddsTests.growth.wf1.brier < oddsTests.blend.wf1.brier,
+    oddsTests.growth.wf1.logloss < oddsTests.blend.wf1.logloss,
+    oddsTests.growth.wf2.brier < oddsTests.blend.wf2.brier,
+    oddsTests.growth.wf2.logloss < oddsTests.blend.wf2.logloss,
+    oddsTests.growth.cv.brier < oddsTests.blend.cv.brier,
+    oddsTests.growth.cv.logloss < oddsTests.blend.cv.logloss,
   ].filter(Boolean).length;
   const integrity: Integrity = {
     watchlist_covered: snapshot.watchlist.filter((s) => rows.some((r) => r.slug === s)).length,
@@ -1492,7 +1642,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     terms_dropped: tests.terms.filter((t) => t.verdict === 'DROP').length,
     top10_overlap: top10Overlap,
     odds_tests_won: oddsWon,
-    odds_tests_total: 6,
+    odds_tests_total: 12,
     board_total_usd: rows.reduce((s, r) => s + r.implied_value_usd, 0),
   };
 

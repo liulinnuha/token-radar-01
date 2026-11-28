@@ -1,16 +1,17 @@
-// Token Radar entry (Node 22, standard library only). v7: the value model is
-// still the SHRINK10 per-category log-log curve from v5/v6, and the token
-// odds still blend age with category in log-odds (w = n / (n + 10)) — see
-// lib/model.ts for the keep/drop table. The change in v7 is the evidence on
-// the cover: predictive ranges on every row, fitted from the model's own
-// leave-one-out log errors and honesty-tested on later-listed peers; farm
-// verdicts (FARM / MARGINAL / SKIP) from the farm's own economics — expected
-// drop against fees and the T-bill, at least $25 an hour; nearest priced
-// peers beside each row's figure; and a per-term evidence table on the cover
-// instead of a compressed kept/dropped count. The dashboard reports token
-// odds, ranges, costed farm verdicts and the 758-protocol ledger, opens
-// sorted by expected value, and carries a plain-English summary as its
-// first dossier file.
+// Token Radar entry (Node 22, standard library only). v8: the value model is
+// a shared slope with per-category shrunk intercepts (SHRINKSLOPE10, w = n /
+// (n + 10)) — it beats the v7 SHRINK10 per-category log-log curve on all four
+// held-out tests — and the token odds now add a fitted growth term to the
+// age-by-category blend in log-odds (beta fitted on train Brier only; see
+// lib/model.ts for the keep/drop table). The v7 evidence stays: predictive
+// ranges on every row, fitted from the model's own leave-one-out log errors
+// and honesty-tested on later-listed peers; farm verdicts (FARM / MARGINAL /
+// SKIP) from the farm's own economics — expected drop against fees and the
+// T-bill, at least $25 an hour; nearest priced peers beside each row's
+// figure; and a per-term evidence table on the cover instead of a compressed
+// kept/dropped count. The dashboard reports token odds, ranges, costed farm
+// verdicts and the 758-protocol ledger, opens sorted by expected value, and
+// carries a plain-English summary as its first dossier file.
 // Reads the sealed snapshot from /input/snapshot.json (or --input <file|dir>),
 // scores every rankable pre-token protocol with the fitted model in
 // lib/model.ts, writes the ranked board to /output/board.json, writes the
