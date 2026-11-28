@@ -1,13 +1,16 @@
-// Token Radar entry (Node 22, standard library only). v6: the value model is
-// still the SHRINK10 per-category log-log curve from v5, now tested on a
-// fourth held-out test (5-fold CV over the 95, folds by listing date) as
-// well as leave-one-out and two walk-forward splits — see lib/model.ts for
-// the keep/drop table; the change in v6 is the token odds, which now blend
-// the age cohort with the protocol's category in log-odds (category weight
-// w = n / (n + 10)), tested held-out against age alone on two walk-forwards
-// and 5-fold CV. The dashboard reports token odds, value bands, costed
-// farm verdicts and the 758-protocol ledger, opens sorted by expected value,
-// and carries a plain-English summary as its first dossier file.
+// Token Radar entry (Node 22, standard library only). v7: the value model is
+// still the SHRINK10 per-category log-log curve from v5/v6, and the token
+// odds still blend age with category in log-odds (w = n / (n + 10)) — see
+// lib/model.ts for the keep/drop table. The change in v7 is the evidence on
+// the cover: predictive ranges on every row, fitted from the model's own
+// leave-one-out log errors and honesty-tested on later-listed peers; farm
+// verdicts (FARM / MARGINAL / SKIP) from the farm's own economics — expected
+// drop against fees and the T-bill, at least $25 an hour; nearest priced
+// peers beside each row's figure; and a per-term evidence table on the cover
+// instead of a compressed kept/dropped count. The dashboard reports token
+// odds, ranges, costed farm verdicts and the 758-protocol ledger, opens
+// sorted by expected value, and carries a plain-English summary as its
+// first dossier file.
 // Reads the sealed snapshot from /input/snapshot.json (or --input <file|dir>),
 // scores every rankable pre-token protocol with the fitted model in
 // lib/model.ts, writes the ranked board to /output/board.json, writes the

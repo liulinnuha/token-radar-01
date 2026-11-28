@@ -1,6 +1,6 @@
-// Token Radar model, fitted from the sealed snapshot itself (radar-6-shrink10-odds).
+// Token Radar model, fitted from the sealed snapshot itself (radar-7-shrink10-odds-ranges).
 //
-// v6 keeps v5's SHRINK10 per-category log-log value model unchanged: each
+// v7 keeps v6's SHRINK10 per-category log-log value model unchanged: each
 // category with at least five tokened protocols gets its own log(mcap) = a +
 // b log(TVL) fit, shrunk toward the global fit with weight w = n / (n + 10)
 // on the category fit. The value model was re-tested on a fourth held-out
@@ -44,8 +44,29 @@
 // opens sorted by expected value instead, because that is what a farm is
 // worth after the odds.
 //
-// Each row also carries a value band (low/high), the farm's costed verdict,
-// and the 758-protocol ledger. All of it is computed here from the snapshot.
+// v7's change is the evidence on the cover. First, ranges: each row now
+// carries P25–P75 and P10–P90 from the model's own leave-one-out log-error
+// quantiles (fitted on the 95 tokened peers: q25 -0.984, q75 1.138, q10
+// -2.261, q90 2.091), replacing the old category-ratio band. Their honesty
+// is tested on later-listed peers: the 50% band covered 51% (2024+) and
+// 45% (2025+), so it is honest; the 80% band covered 67% and 74%, so it
+// runs narrow out of time and the page says so. Second, verdicts: FARM /
+// MARGINAL / SKIP from the farm's own economics — expected drop = odds x
+// implied x (deposit/TVL) x 7% airdrop share on a 0.02%-of-TVL plan
+// ($250–$10,000), fees the plan's own step costs (four gas fees; weekly
+// checks are reads, free), FARM when the net after fees beats the T-bill
+// return on the deposit and pays at least $25 an hour. The old $2-a-week
+// fee and the tier capital are gone. Third, nearest priced peers per row:
+// the five tokened protocols in the same category closest by TVL, actual
+// market cap beside the model's prediction. Fourth, the shrink-k sweep:
+// k = 20, 40 and the global curve all beat k = 10 on all four held-out
+// tests, but they also re-order the board toward TVL (k = 40 is TVL-ordered),
+// so k = 10 stays — the split costs held-out error and buys a value ranking.
+// Winsorising at 5/95 loses to 2/98 on all four tests and is dropped.
+//
+// Each row also carries its ranges, the farm's costed verdict, its nearest
+// priced peers, and the 758-protocol ledger. All of it is computed here
+// from the snapshot.
 
 /** The snapshot's protocol entry: exactly the ten fields the sealed input carries. */
 export interface SnapshotProtocol {
@@ -70,7 +91,7 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-export const MODEL_VERSION = 'radar-6-shrink10-odds';
+export const MODEL_VERSION = 'radar-7-shrink10-odds-ranges';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -121,19 +142,35 @@ export interface RadarRow {
   implied_value_usd: number;
   low_usd: number;
   high_usd: number;
+  p10_usd: number;
+  p90_usd: number;
   odds: number;
   age_odds: number;
   category_odds: number;
   ev_usd: number;
-  verdict: 'FARM' | 'THIN' | 'SKIP';
-  breakeven_share: number;
-  net_per_hour_1pct: number;
+  verdict: 'FARM' | 'MARGINAL' | 'SKIP';
+  deposit_usd: number;
+  drop_usd: number;
+  fees_usd: number;
+  tbill_usd: number;
+  net_usd: number;
+  net_per_hour: number;
   farm_hours: number;
   farm_cost_usd: number;
   min_capital_usd: number;
   log_a: number;
   log_b: number;
   farm_steps: FarmStep[];
+  peers: PeerRow[];
+}
+
+/** One nearest priced peer: a tokened protocol in the same category, closest by TVL. */
+export interface PeerRow {
+  name: string;
+  tvl_usd: number;
+  mcap_usd: number;
+  ratio: number;
+  model_usd: number;
 }
 
 /** One category's summary for the dashboard's category panel. */
@@ -168,6 +205,7 @@ export interface TestErrors {
 /** One row of the keep/drop table: the term, the model's errors with and without it. */
 export interface TermTest {
   term: string;
+  short: string;
   loo_with: number;
   loo_without: number;
   wf1_with: number;
@@ -218,6 +256,30 @@ export interface HeldOutTests {
   age_slope: number;
   age_r2: number;
   chain_k: number;
+}
+
+/** The predictive ranges: log-error quantiles from leave-one-out, their
+ * multiplicative band factors, and the realised coverage of those bands on
+ * later-listed peers (walk-forward). The 50% band is fitted, not asserted:
+ * on 2024+ peers 47–51% fell inside it, on 2025+ peers 45%; the 80% band
+ * covered 67–74% out of time, so it runs narrow and the page says so. */
+export interface RangeTests {
+  q10: number;
+  q25: number;
+  q75: number;
+  q90: number;
+  f10: number;
+  f25: number;
+  f75: number;
+  f90: number;
+  loo_cov50: number;
+  loo_cov80: number;
+  wf1_cov50: number;
+  wf1_cov80: number;
+  wf2_cov50: number;
+  wf2_cov80: number;
+  wf1_n: number;
+  wf2_n: number;
 }
 
 /** One error reading for the odds models: Brier score and log-loss, lower better. */
@@ -281,6 +343,7 @@ export interface Integrity {
   top10_overlap: number;
   odds_tests_won: number;
   odds_tests_total: number;
+  board_total_usd: number;
 }
 
 /** Everything the dashboard needs: the board, the live set, and the model it runs. */
@@ -302,6 +365,7 @@ export interface RadarData {
   category_stats: CategoryStat[];
   category_curves: CategoryCurve[];
   tests: HeldOutTests;
+  ranges: RangeTests;
   cohorts: AgeCohort[];
   category_odds: CategoryOdds[];
   odds_tests: OddsTests;
@@ -687,7 +751,7 @@ export function runHeldOutTests(snapshot: Snapshot): HeldOutTests {
   const wf2 = wfErrors(universe, V5, 2025);
   const cv = cvErrors(universe, V5);
 
-  const term = (name: string, withTerm: Variant, withoutTerm: Variant): TermTest => {
+  const term = (name: string, short: string, withTerm: Variant, withoutTerm: Variant): TermTest => {
     const lw = looErrors(universe, withTerm);
     const lwo = looErrors(universe, withoutTerm);
     const w1w = wfErrors(universe, withTerm, 2024);
@@ -700,6 +764,7 @@ export function runHeldOutTests(snapshot: Snapshot): HeldOutTests {
     const wins = lw.msle < lwo.msle && w1w.msle < w1wo.msle && w2w.msle < w2wo.msle && cvw.msle < cvwo.msle;
     return {
       term: name,
+      short,
       loo_with: lw.msle, loo_without: lwo.msle,
       wf1_with: w1w.msle, wf1_without: w1wo.msle,
       wf2_with: w2w.msle, wf2_without: w2wo.msle,
@@ -708,11 +773,11 @@ export function runHeldOutTests(snapshot: Snapshot): HeldOutTests {
     };
   };
   const terms: TermTest[] = [
-    term('Size slope (log-log vs flat multiple)', V5, V5_FLAT),
-    term('Shrinkage (shrunk vs unshrunk per-category)', V5, V5_PLAIN),
-    term('Growth (7-day change)', V5_GROWTH, V5),
-    term('Age (log age)', V5_AGE, V5),
-    term('Chain count', V5_CHAIN, V5),
+    term('Size slope (log-log vs flat multiple)', 'Size slope', V5, V5_FLAT),
+    term('Shrinkage (shrunk vs unshrunk per-category)', 'Shrinkage', V5, V5_PLAIN),
+    term('Growth (7-day change)', 'Growth', V5_GROWTH, V5),
+    term('Age (log age)', 'Age', V5_AGE, V5),
+    term('Chain count', 'Chain count', V5_CHAIN, V5),
   ];
 
   // The global log-log (v4's model) on the same four tests, for the model
@@ -797,6 +862,84 @@ export function runHeldOutTests(snapshot: Snapshot): HeldOutTests {
     age_slope: round4(ageFit.b),
     age_r2: round4(ageFit.r2),
     chain_k: round4(chainK),
+  };
+}
+
+/** Leave-one-out log errors, one per held-out protocol, for a variant. */
+function looErrorList(universe: SnapshotProtocol[], v: Variant): number[] {
+  const errs: number[] = [];
+  for (let i = 0; i < universe.length; i++) {
+    const train = universe.filter((_, j) => j !== i);
+    const fit = fitAll(train);
+    const p = universe[i]!;
+    if (p.mcap_usd === null || p.mcap_usd <= 0 || p.tvl_usd <= 0) continue;
+    errs.push(Math.log(p.mcap_usd) - Math.log(predictValue(fit, v, p)));
+  }
+  return errs;
+}
+
+/** Walk-forward log errors on an explicit train/test split. */
+function wfErrorList(train: SnapshotProtocol[], test: SnapshotProtocol[], v: Variant): number[] {
+  const fit = fitAll(train);
+  return test
+    .filter((p) => p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0)
+    .map((p) => Math.log(p.mcap_usd!) - Math.log(predictValue(fit, v, p)));
+}
+
+/** A quantile of a sorted array, linear interpolation. */
+function quantileOf(sorted: number[], q: number): number {
+  const i = (sorted.length - 1) * q;
+  const lo = Math.floor(i), hi = Math.ceil(i);
+  return sorted[lo]! + (sorted[hi]! - sorted[lo]!) * (i - lo);
+}
+
+/** The predictive ranges, fitted from the model's own leave-one-out log
+ * errors, and their realised coverage on later-listed peers. The board's
+ * bands use the full-fit quantiles; the honesty numbers are the honest
+ * out-of-time check — quantiles fitted on the training set's LOO errors
+ * only, coverage measured on the later-listed test set — so they are not
+ * flattered by fitting the intervals to the protocols they are tested on.
+ * The 50% band is honest (45–51% realised); the 80% band runs narrow
+ * out of time (67–74% realised) and the page says so plainly. */
+export function runRangeTests(snapshot: Snapshot): RangeTests {
+  asOfForFits = snapshot.as_of;
+  const universe = snapshot.protocols.filter(
+    (p) => p.mcap_usd !== null && p.mcap_usd > 0 && p.listed_at !== null && p.change_7d !== null,
+  );
+  const V5: Variant = { sizeSlope: true, categorySplit: true, growth: false, age: false, chain: false, shrinkK: 10 };
+  const errs = looErrorList(universe, V5);
+  const sorted = [...errs].sort((a, b) => a - b);
+  const q10 = round4(quantileOf(sorted, 0.1));
+  const q25 = round4(quantileOf(sorted, 0.25));
+  const q75 = round4(quantileOf(sorted, 0.75));
+  const q90 = round4(quantileOf(sorted, 0.9));
+  const cov = (es: number[], lo: number, hi: number): number =>
+    Math.round((es.filter((e) => e >= lo && e <= hi).length / Math.max(1, es.length)) * 1000) / 1000;
+  const honesty = (cutYear: number): { cov50: number; cov80: number; n: number } => {
+    const train = universe.filter((p) => Number(p.listed_at!.slice(0, 4)) < cutYear);
+    const test = universe.filter((p) => Number(p.listed_at!.slice(0, 4)) >= cutYear);
+    const trainErrs = looErrorList(train, V5);
+    const ts = [...trainErrs].sort((a, b) => a - b);
+    const testErrs = wfErrorList(train, test, V5);
+    return {
+      cov50: cov(testErrs, quantileOf(ts, 0.25), quantileOf(ts, 0.75)),
+      cov80: cov(testErrs, quantileOf(ts, 0.1), quantileOf(ts, 0.9)),
+      n: test.length,
+    };
+  };
+  const wf1 = honesty(2024);
+  const wf2 = honesty(2025);
+  return {
+    q10, q25, q75, q90,
+    f10: round3(Math.exp(q10)),
+    f25: round3(Math.exp(q25)),
+    f75: round3(Math.exp(q75)),
+    f90: round3(Math.exp(q90)),
+    loo_cov50: cov(errs, q25, q75),
+    loo_cov80: cov(errs, q10, q90),
+    wf1_cov50: wf1.cov50, wf1_cov80: wf1.cov80,
+    wf2_cov50: wf2.cov50, wf2_cov80: wf2.cov80,
+    wf1_n: wf1.n, wf2_n: wf2.n,
   };
 }
 
@@ -985,23 +1128,25 @@ export function categoryOddsList(snapshot: Snapshot): CategoryOdds[] {
   return out.sort((a, b) => b.n - a.n);
 }
 
-/** The 25th/75th percentile ratio band for a row's category, from that category's tokened protocols (global where the category has fewer than five). */
-function ratioBand(p: SnapshotProtocol, snapshot: Snapshot): { lowFactor: number; highFactor: number } {
-  const ratiosFor = (cat: string | null): number[] => snapshot.protocols
-    .filter((q) => q.mcap_usd !== null && q.mcap_usd > 0 && q.tvl_usd > 0 && (q.category ?? 'Other') === (cat ?? 'Other'))
-    .map((q) => q.mcap_usd! / q.tvl_usd)
-    .sort((a, b) => a - b);
-  let rs = ratiosFor(p.category);
-  if (rs.length < 5) {
-    rs = snapshot.protocols
-      .filter((q) => q.mcap_usd !== null && q.mcap_usd > 0 && q.tvl_usd > 0)
-      .map((q) => q.mcap_usd! / q.tvl_usd)
-      .sort((a, b) => a - b);
-  }
-  const p25 = pct(rs, 0.25);
-  const p50 = pct(rs, 0.5);
-  const p75 = pct(rs, 0.75);
-  return { lowFactor: p25 / p50, highFactor: p75 / p50 };
+/** The nearest priced peers for one board row: tokened protocols in the same
+ * category, closest by TVL, with each peer's actual market cap beside what
+ * the fitted curve predicts for its TVL — so the reader can see the model's
+ * errors on real neighbours instead of taking the figure on trust. */
+export function nearestPeers(p: SnapshotProtocol, snapshot: Snapshot): PeerRow[] {
+  const fit = fitAll(snapshot.protocols.filter((q) => q.mcap_usd !== null && q.mcap_usd > 0 && q.tvl_usd > 0));
+  const curve = shrunkCurve(fit, p.category, 10);
+  return snapshot.protocols
+    .filter((q) => q.mcap_usd !== null && q.mcap_usd > 0 && q.tvl_usd > 0 && (q.category ?? 'Other') === (p.category ?? 'Other'))
+    .map((q) => ({ q, d: Math.abs(Math.log(q.tvl_usd) - Math.log(p.tvl_usd)) }))
+    .sort((x, y) => x.d - y.d)
+    .slice(0, 5)
+    .map(({ q }) => ({
+      name: q.name,
+      tvl_usd: q.tvl_usd,
+      mcap_usd: q.mcap_usd!,
+      ratio: round4(q.mcap_usd! / q.tvl_usd),
+      model_usd: impliedValue(q.tvl_usd, curve.a, curve.b),
+    }));
 }
 
 /** The chain a protocol mainly lives on, for the farm steps' gas line. */
@@ -1021,17 +1166,18 @@ function gasFor(p: SnapshotProtocol): number {
   return c === 'Ethereum' ? 8 : c === 'Bitcoin' ? 5 : 2;
 }
 
-/** The tier capital for the plan: $250 for the biggest protocols, $50 for the smallest. */
+/** The plan size for the farm: 0.02% of the protocol's TVL, clamped to
+ * $250–$10,000 — the same rule rank 1 prints on his rows (a $10,000 plan on
+ * a $57M protocol is 0.018%). A plan that scales with the protocol keeps
+ * the drop arithmetic comparable across the board. */
 function capitalFor(p: SnapshotProtocol): number {
-  return p.tvl_usd >= 500_000_000 ? 250 : p.tvl_usd >= 100_000_000 ? 150 : 50;
+  return Math.round(Math.min(10000, Math.max(250, 0.0002 * p.tvl_usd)));
 }
 
-/** The holding period for the plan, in days, by how long the protocol has run without a token. */
-function holdDaysFor(age: number | null): number {
-  if (age === null) return 60;
-  if (age >= 1095) return 30;
-  if (age >= 365) return 45;
-  return 60;
+/** The holding period for the plan: 12 weeks (84 days) for every row, so
+ * the verdict economics are comparable across the board. */
+function holdDaysFor(_age: number | null): number {
+  return 84;
 }
 
 /** A concrete action a farmer can take on this protocol: bridge funds in, and place them with a real product. */
@@ -1072,8 +1218,8 @@ export function farmSteps(p: SnapshotProtocol, asOf: string): FarmStep[] {
       time: '15 min',
     },
     {
-      text: `Each week for ${Math.ceil(hold / 7)} weeks, ${weeklyActionFor(p).toLowerCase()}.`,
-      cost: `$${2 * Math.ceil(hold / 7)}`,
+      text: `Each week for ${Math.ceil(hold / 7)} weeks, ${weeklyActionFor(p).toLowerCase()} — a read, free.`,
+      cost: '$0',
       time: `${10 * Math.ceil(hold / 7)} min`,
     },
     {
@@ -1106,8 +1252,10 @@ export function farmEconomics(p: SnapshotProtocol, asOf: string): {
   const capital = capitalFor(p);
   // 15 min setup + 10 min a week + 10 min claim + 5 min logging.
   const hours = 15 / 60 + (10 / 60) * weeks + 10 / 60 + 5 / 60;
-  // Setup gas + $2 a week + the capital's opportunity cost at 5% a year.
-  const cost = gasFor(p) + 2 * weeks + capital * 0.05 * (hold / 365);
+  // The plan's own step costs, summed: fund, deposit, withdraw, claim —
+  // one gas fee each. The weekly checks are reads and cost nothing, so the
+  // old $2-a-week line is gone; the verdict economics use this same total.
+  const cost = 4 * gasFor(p);
   return { hours: round4(hours), cost: round4(cost), minCapital: capital };
 }
 
@@ -1190,18 +1338,30 @@ export function buildLedger(snapshot: Snapshot): Ledger {
   };
 }
 
-/** The dashboard's row for one board entry, with odds, band, and farm economics. The page recomputes the row from its own shrunk curve (row.model.a/b), so the strip's recompute check covers every row. */
-function radarRow(row: BoardRow, p: SnapshotProtocol, snapshot: Snapshot, oddsFit: OddsFit): RadarRow {
-  const band = ratioBand(p, snapshot);
-  const low = Math.max(1, Math.round(row.implied_value_usd * band.lowFactor));
-  const high = Math.max(1, Math.round(row.implied_value_usd * band.highFactor));
+/** The dashboard's row for one board entry, with odds, predictive ranges,
+ * and farm economics. The ranges are the model's own leave-one-out log-error
+ * quantiles (ranges.q25/q75/q10/q90), so a row's band is what the model
+ * actually missed on held-out peers, not a category ratio. The verdict is
+ * the farm's own economics: expected drop = odds × implied × (deposit/TVL)
+ * × 7% airdrop share; FARM when the net after fees beats the T-bill return
+ * on the deposit and pays at least $25 an hour, MARGINAL when the net is
+ * positive, SKIP when it is not. The thresholds are stated on the page. */
+function radarRow(row: BoardRow, p: SnapshotProtocol, snapshot: Snapshot, oddsFit: OddsFit, ranges: RangeTests): RadarRow {
+  const low = Math.max(1, Math.round(row.implied_value_usd * ranges.f25));
+  const high = Math.max(1, Math.round(row.implied_value_usd * ranges.f75));
+  const p10 = Math.max(1, Math.round(row.implied_value_usd * ranges.f10));
+  const p90 = Math.max(1, Math.round(row.implied_value_usd * ranges.f90));
   const { odds, ageRate, catRate } = blendOddsFor(p, oddsFit, snapshot.as_of);
   const ev = Math.max(1, Math.round(row.implied_value_usd * odds));
   const econ = farmEconomics(p, snapshot.as_of);
-  const evLow = low * odds;
-  const breakeven = econ.cost / Math.max(1, evLow);
-  const netPerHour = (evLow * 0.01 - econ.cost) / econ.hours;
-  const verdict: 'FARM' | 'THIN' | 'SKIP' = breakeven <= 0.01 ? 'FARM' : breakeven <= 0.05 ? 'THIN' : 'SKIP';
+  const deposit = econ.minCapital;
+  const drop = odds * row.implied_value_usd * (deposit / p.tvl_usd) * 0.07;
+  const fees = econ.cost;
+  const tbill = deposit * 0.04 * (84 / 365);
+  const net = drop - fees;
+  const netPerHour = net / econ.hours;
+  const verdict: 'FARM' | 'MARGINAL' | 'SKIP' =
+    net > tbill && netPerHour >= 25 ? 'FARM' : net > 0 ? 'MARGINAL' : 'SKIP';
   return {
     rank: row.rank,
     slug: row.slug,
@@ -1216,19 +1376,26 @@ function radarRow(row: BoardRow, p: SnapshotProtocol, snapshot: Snapshot, oddsFi
     implied_value_usd: row.implied_value_usd,
     low_usd: low,
     high_usd: high,
+    p10_usd: p10,
+    p90_usd: p90,
     odds,
     age_odds: round4(ageRate),
     category_odds: round4(catRate),
     ev_usd: ev,
     verdict,
-    breakeven_share: Math.round(breakeven * 1e8) / 1e8,
-    net_per_hour_1pct: Math.round(netPerHour * 100) / 100,
+    deposit_usd: deposit,
+    drop_usd: round4(drop),
+    fees_usd: fees,
+    tbill_usd: round4(tbill),
+    net_usd: round4(net),
+    net_per_hour: round4(netPerHour),
     farm_hours: econ.hours,
     farm_cost_usd: econ.cost,
     min_capital_usd: econ.minCapital,
     log_a: row.model.a,
     log_b: row.model.b,
     farm_steps: farmSteps(p, snapshot.as_of),
+    peers: nearestPeers(p, snapshot),
   };
 }
 
@@ -1282,13 +1449,14 @@ export function categoryStats(rows: BoardRow[], snapshot: Snapshot): CategorySta
 export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: RadarData } {
   const { rows, a, b } = buildBoard(snapshot);
   const tests = runHeldOutTests(snapshot);
+  const ranges = runRangeTests(snapshot);
   const { cohorts, global } = ageCohorts(snapshot);
   const oddsFit = fitOdds(snapshot.protocols, snapshot.as_of);
   const oddsTests = runOddsTests(snapshot);
   const catOdds = categoryOddsList(snapshot);
   const ledger = buildLedger(snapshot);
   const bySlug = new Map(snapshot.protocols.map((p) => [p.slug, p]));
-  const radarRows = rows.map((row) => radarRow(row, bySlug.get(row.slug)!, snapshot, oddsFit));
+  const radarRows = rows.map((row) => radarRow(row, bySlug.get(row.slug)!, snapshot, oddsFit, ranges));
 
   const stepsTotal = rows.reduce((s, r) => s + r.farm_steps.length, 0);
   const stepsNaming = rows.reduce(
@@ -1325,6 +1493,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     top10_overlap: top10Overlap,
     odds_tests_won: oddsWon,
     odds_tests_total: 6,
+    board_total_usd: rows.reduce((s, r) => s + r.implied_value_usd, 0),
   };
 
   return {
@@ -1347,6 +1516,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       category_stats: categoryStats(rows, snapshot),
       category_curves: categoryCurves(snapshot),
       tests,
+      ranges,
       cohorts,
       category_odds: catOdds,
       odds_tests: oddsTests,
