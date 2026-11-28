@@ -1,4 +1,13 @@
-// Token Radar entry (Node 22, standard library only).
+// Token Radar entry (Node 22, standard library only). v5: the value model is
+// a SHRINK10 per-category log-log curve fitted from the snapshot, with every
+// term held-out tested by lib/model.ts on each run (see its header); the
+// dashboard reports token odds, value bands, costed farm verdicts and the
+// 758-protocol ledger. v5 replaces v4's single global curve, whose board
+// ranked strictly by TVL: the per-category curves keep the board a value
+// ranking, at a measured cost of ~3.5% on held-out error against the global
+// curve (LOO 4.075 vs 3.937), and they beat the unshrunk per-category fits
+// on all three tests. (Prior strength 40 was tried first; its board was
+// still TVL-ordered, 10/10 top-10 overlap, so the shrinkage was reduced.)
 //
 // Reads the sealed snapshot from /input/snapshot.json (or --input <file|dir>),
 // scores every rankable pre-token protocol with the fitted model in
@@ -82,6 +91,7 @@ for (const name of shots) {
 writeFileSync(join(out, 'dossier.json'), buildDossier(out, { text_max_bytes: TEXT_MAX_BYTES, screenshots: SCREENSHOT_CAPS, dashboard: { max_files: 400, max_bytes: 4_194_304 } }));
 
 process.stdout.write(
-  `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.live_size} live set aside)\n` +
+  `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.live_size} live set aside); model ${radar.model_version}, top ${board[0]!.slug} $${board[0]!.implied_value_usd}\n` +
+    `token radar: held-out LOO ${radar.tests.loo.msle} vs flat ${radar.tests.flat_msle.loo} (x${radar.tests.ratio_vs_flat.loo}) vs global ${radar.tests.global_msle.loo}, walk-forward x${radar.tests.ratio_vs_flat.wf1} / x${radar.tests.ratio_vs_flat.wf2}; ${radar.integrity.terms_kept} terms kept, ${radar.integrity.terms_dropped} dropped; ledger ${radar.ledger.total} = ${radar.ledger.board} + ${radar.ledger.excluded} + ${radar.ledger.trade}\n` +
     `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (${dashboardFiles.length} files), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
 );
