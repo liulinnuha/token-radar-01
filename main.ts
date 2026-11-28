@@ -1,14 +1,13 @@
-// Token Radar entry (Node 22, standard library only). v5: the value model is
-// a SHRINK10 per-category log-log curve fitted from the snapshot, with every
-// term held-out tested by lib/model.ts on each run (see its header); the
-// dashboard reports token odds, value bands, costed farm verdicts and the
-// 758-protocol ledger. v5 replaces v4's single global curve, whose board
-// ranked strictly by TVL: the per-category curves keep the board a value
-// ranking, at a measured cost of ~3.5% on held-out error against the global
-// curve (LOO 4.075 vs 3.937), and they beat the unshrunk per-category fits
-// on all three tests. (Prior strength 40 was tried first; its board was
-// still TVL-ordered, 10/10 top-10 overlap, so the shrinkage was reduced.)
-//
+// Token Radar entry (Node 22, standard library only). v6: the value model is
+// still the SHRINK10 per-category log-log curve from v5, now tested on a
+// fourth held-out test (5-fold CV over the 95, folds by listing date) as
+// well as leave-one-out and two walk-forward splits — see lib/model.ts for
+// the keep/drop table; the change in v6 is the token odds, which now blend
+// the age cohort with the protocol's category in log-odds (category weight
+// w = n / (n + 10)), tested held-out against age alone on two walk-forwards
+// and 5-fold CV. The dashboard reports token odds, value bands, costed
+// farm verdicts and the 758-protocol ledger, opens sorted by expected value,
+// and carries a plain-English summary as its first dossier file.
 // Reads the sealed snapshot from /input/snapshot.json (or --input <file|dir>),
 // scores every rankable pre-token protocol with the fitted model in
 // lib/model.ts, writes the ranked board to /output/board.json, writes the
@@ -92,6 +91,6 @@ writeFileSync(join(out, 'dossier.json'), buildDossier(out, { text_max_bytes: TEX
 
 process.stdout.write(
   `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.live_size} live set aside); model ${radar.model_version}, top ${board[0]!.slug} $${board[0]!.implied_value_usd}\n` +
-    `token radar: held-out LOO ${radar.tests.loo.msle} vs flat ${radar.tests.flat_msle.loo} (x${radar.tests.ratio_vs_flat.loo}) vs global ${radar.tests.global_msle.loo}, walk-forward x${radar.tests.ratio_vs_flat.wf1} / x${radar.tests.ratio_vs_flat.wf2}; ${radar.integrity.terms_kept} terms kept, ${radar.integrity.terms_dropped} dropped; ledger ${radar.ledger.total} = ${radar.ledger.board} + ${radar.ledger.excluded} + ${radar.ledger.trade}\n` +
+    `token radar: held-out LOO ${radar.tests.loo.msle} vs flat ${radar.tests.flat_msle.loo} (x${radar.tests.ratio_vs_flat.loo}) vs global ${radar.tests.global_msle.loo}, walk-forward x${radar.tests.ratio_vs_flat.wf1} / x${radar.tests.ratio_vs_flat.wf2}, 5-fold CV ${radar.tests.cv.msle} vs flat ${radar.tests.flat_msle.cv} (x${radar.tests.ratio_vs_flat.cv}); ${radar.integrity.terms_kept} terms kept, ${radar.integrity.terms_dropped} dropped; odds blend beats age alone ${radar.integrity.odds_tests_won}/${radar.integrity.odds_tests_total} held-out tests; ledger ${radar.ledger.total} = ${radar.ledger.board} + ${radar.ledger.excluded} + ${radar.ledger.trade}\n` +
     `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (${dashboardFiles.length} files), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
 );
